@@ -8,6 +8,9 @@ from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QToolButton, QWidget
 
+from . import theme
+from .icons import icon
+
 from ..pipeline.process import AUDIO_EXTS
 from .common import fmt_clock
 
@@ -31,12 +34,14 @@ class AudioPlayer(QWidget):
         self._play_when_loaded = False
         self._dragging = False
 
-        self.play_btn = QToolButton(text="▶")
+        self.play_btn = QToolButton()
         self.play_btn.setToolTip("Play / pause (Space)")
         self.play_btn.clicked.connect(self.toggle)
-        self.back_btn = QToolButton(text="−10s")
+        self.back_btn = QToolButton()
+        self.back_btn.setToolTip("Back 10 seconds")
         self.back_btn.clicked.connect(lambda: self.seek(self.position() - 10))
-        self.fwd_btn = QToolButton(text="+10s")
+        self.fwd_btn = QToolButton()
+        self.fwd_btn.setToolTip("Forward 10 seconds")
         self.fwd_btn.clicked.connect(lambda: self.seek(self.position() + 10))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.sliderPressed.connect(lambda: setattr(self, "_dragging", True))
@@ -47,8 +52,16 @@ class AudioPlayer(QWidget):
         self.speed_btn.clicked.connect(self._cycle_speed)
         self._speed = 1.0
 
+        theme.set_variant(self.play_btn, "filled-icon")
+        for b in (self.back_btn, self.fwd_btn):
+            theme.set_variant(b, "icon")
+        theme.set_role(self.time_label, "muted")
+        self._playing = False
+        self._icons()
+        theme.notifier.changed.connect(lambda _t: self._icons())
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 4, 0, 0)
+        lay.setContentsMargins(4, 8, 4, 4)
+        lay.setSpacing(6)
         for w in (self.back_btn, self.play_btn, self.fwd_btn):
             lay.addWidget(w)
         lay.addWidget(self.slider, 1)
@@ -88,8 +101,15 @@ class AudioPlayer(QWidget):
             out.deleteLater()
         self._players.clear()
         self._pending = None
-        self.play_btn.setText("▶")
+        self._playing = False
+        self._icons()
         self.slider.setRange(0, 0)
+
+    def _icons(self) -> None:
+        t = theme.current()
+        self.play_btn.setIcon(icon("pause" if self._playing else "play_arrow", t.onPrimary, filled=True))
+        self.back_btn.setIcon(icon("replay_10", "onSurfaceVariant"))
+        self.fwd_btn.setIcon(icon("forward_10", "onSurfaceVariant"))
 
     def set_enabled(self, on: bool) -> None:
         for w in (self.play_btn, self.back_btn, self.fwd_btn, self.slider, self.speed_btn):
@@ -189,7 +209,8 @@ class AudioPlayer(QWidget):
 
     def _state(self, state) -> None:
         playing = state == QMediaPlayer.PlaybackState.PlayingState
-        self.play_btn.setText("⏸" if playing else "▶")
+        self._playing = playing
+        self._icons()
         if not playing:
             for pl, _ in self._players[1:]:
                 if pl.playbackState() == QMediaPlayer.PlaybackState.PlayingState:

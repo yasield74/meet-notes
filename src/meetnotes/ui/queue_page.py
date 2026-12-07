@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox,
     QHBoxLayout,
     QHeaderView,
     QPlainTextEdit,
@@ -19,10 +18,10 @@ from PySide6.QtWidgets import (
 
 from ..pipeline.queue import Job
 from ..services import Services
-from .common import Debouncer, fmt_date
+from . import theme
+from .common import Debouncer, fmt_date, headline, status_color
 
 KIND_TEXT = {"process": "Transcribe + summarize", "transcribe": "Transcribe", "summarize": "Summarize"}
-STATUS_COLOR = {"failed": "#e03131", "done": "#2fb344", "running": "#f59f00", "cancelled": "#868e96"}
 
 
 class QueuePage(QWidget):
@@ -34,10 +33,10 @@ class QueuePage(QWidget):
         self._items: dict[int, QTreeWidgetItem] = {}
         self._titles: dict[str, str] = {}
 
-        self.show_all = QCheckBox("Show finished jobs")
-        self.show_all.setChecked(True)
+        self.show_all = theme.chip("Show finished jobs", checked=True)
         self.show_all.toggled.connect(self.reload)
         self.cancel_btn = QPushButton("Cancel job")
+        theme.set_variant(self.cancel_btn, "outlined")
         self.cancel_btn.clicked.connect(self._cancel)
         self.retry_btn = QPushButton("Run again")
         self.retry_btn.clicked.connect(self._retry)
@@ -55,6 +54,7 @@ class QueuePage(QWidget):
         self.tree.itemDoubleClicked.connect(
             lambda it, _c: self.open_meeting.emit(it.data(0, Qt.ItemDataRole.UserRole + 1), None))
         self.error_view = QPlainTextEdit(readOnly=True)
+        self.error_view.setProperty("readOnly", True)
         self.error_view.setPlaceholderText("Select a failed job to see what went wrong.")
 
         top = QHBoxLayout()
@@ -67,6 +67,9 @@ class QueuePage(QWidget):
         split.addWidget(self.error_view)
         split.setSizes([500, 140])
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        lay.addWidget(headline("Processing queue"))
         lay.addLayout(top)
         lay.addWidget(split)
         self._reload_debounce = Debouncer(300, self.reload, self)
@@ -97,7 +100,7 @@ class QueuePage(QWidget):
         opts = ", ".join(f"{k}: {v}" for k, v in job.options.items())
         it.setText(2, KIND_TEXT.get(job.kind, job.kind) + (f" ({opts})" if opts else ""))
         it.setText(3, job.status)
-        it.setForeground(3, QColor(STATUS_COLOR.get(job.status, "#868e96")))
+        it.setForeground(3, QColor(status_color(job.status)))
         it.setText(4, f"{job.progress:.0%}" if job.status == "running" else "")
         it.setText(5, fmt_date(job.created_at))
         it.setText(6, job.message or "")

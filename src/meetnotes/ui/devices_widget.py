@@ -7,7 +7,9 @@ from PySide6.QtWidgets import QComboBox, QGridLayout, QLabel, QToolButton, QWidg
 
 from ..audio.devices import LevelMonitor, find, list_devices
 from ..config import IS_MAC, Settings
+from . import theme
 from .common import LevelMeter
+from .icons import icon
 
 SYSTEM, MIC = "system", "mic"
 
@@ -35,12 +37,14 @@ class DeviceSelector(QWidget):
             c.setMinimumContentsLength(28)
         self.system_meter = LevelMeter()
         self.mic_meter = LevelMeter()
-        self.refresh_btn = QToolButton(text="⟳")
+        self.refresh_btn = QToolButton()
+        self.refresh_btn.setIcon(icon("refresh"))
+        theme.set_variant(self.refresh_btn, "icon")
         self.refresh_btn.setToolTip("Re-scan audio devices (e.g. after plugging in a headset)")
         self.refresh_btn.clicked.connect(lambda: self.reload(refresh=True))
         self.warning = QLabel()
         self.warning.setWordWrap(True)
-        self.warning.setStyleSheet("color: #d9480f;")
+        theme.set_role(self.warning, "warning")
         self.warning.hide()
 
         system_label = QLabel("Listen to:")

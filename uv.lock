@@ -815,6 +815,23 @@ wheels = [
 ]
 
 [[package]]
+name = "materialyoucolor"
+version = "3.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pillow" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/59/8e/9f4cba4a77c7ffb50c6af8b618fcf1a7a300e3b3c7500d9b74025ebdee48/materialyoucolor-3.1.0.tar.gz", hash = "sha256:da40c508080460a26a591ad814692c8f862e2971c9216a1feadae73d8ca258c4", size = 143790, upload-time = "2026-11-23T19:40:49.44Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1a/64/ac0a3bd5045e0d1bdb6fb78d70b8521c970f8f490670cf78e895321d3836/materialyoucolor-3.1.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:f7e7786994f12bca1177f2cb48c9048acd8ef1b160e103bb43994c3dcd432c44", size = 225691, upload-time = "2026-11-23T19:39:51.65Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/d4/0157485e7e928b3824c78a50da0c013b7c3343a2be02c4e6f8ee7b42bcb3/materialyoucolor-3.1.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:45ea6d676327da31e8a4c4008a3cf2cd5bf7a8dcddb012612b97ea480bbe24be", size = 216410, upload-time = "2026-11-23T19:39:52.927Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/28/5c100e76a2b578e271feaaded2faf0003e0e2ac049bd141b54f062700f4d/materialyoucolor-3.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e57639296fcbcdaf10b53a27bc76dfc246c6d76c72b4b76c6ca4fc8c8327dc7b", size = 245152, upload-time = "2026-11-23T19:39:54.224Z" },
+    { url = "https://files.pythonhosted.org/packages/43/81/b9c3bddf3b12a38c2b6f08e2cbb356ef54c6eb928d1b8310502b501469c4/materialyoucolor-3.1.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:537c918db6b8fa98c7cd60f8dae6f3fe53113734283aaa56b381f9c8f280b86f", size = 1278881, upload-time = "2026-11-23T19:39:55.653Z" },
+    { url = "https://files.pythonhosted.org/packages/33/a0/cab115153fcf897e8837392cfcd5eec822a08832d75b3e7a106e16bfa1e9/materialyoucolor-3.1.0-cp312-cp312-win32.whl", hash = "sha256:f91ffe9f79d6c30f504b5744f016e335509581827952b3415f6bf6b0903b4c78", size = 366291, upload-time = "2026-11-23T19:39:57.157Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/f4/9535e7ff6651c99344a83e74e5097e19746a5f9c56b15dfd30fbc74c860b/materialyoucolor-3.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:2b1b92e7c74af6d6d170c82944a7b8b56cc56ab4a6731cec992b73e7cf039427", size = 386747, upload-time = "2026-11-23T19:39:58.46Z" },
+]
+
+[[package]]
 name = "matplotlib"
 version = "3.11.2"
 source = { registry = "https://pypi.org/simple" }
@@ -855,6 +872,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "faster-whisper" },
+    { name = "materialyoucolor" },
     { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "numpy" },
     { name = "ollama" },
@@ -876,12 +894,14 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "fonttools" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "faster-whisper", specifier = ">=1.1" },
+    { name = "materialyoucolor", specifier = ">=3.1" },
     { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.4" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "ollama", specifier = ">=0.4" },
@@ -902,7 +922,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+dev = [
+    { name = "fonttools", specifier = ">=4.50" },
+    { name = "pytest", specifier = ">=8" },
+]
 
 [[package]]
 name = "mlx"

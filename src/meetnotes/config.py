@@ -40,6 +40,8 @@ class Settings(BaseModel):
     # --- desktop app ---
     hotkey: str = "Ctrl+Alt+R"            # global start/stop recording shortcut ("" to disable)
     close_to_tray: bool = True            # closing the window keeps the app running in the tray
+    theme_mode: str = "system"            # system | light | dark
+    theme_color: str = "system"           # "system" (OS accent color) or a seed color like "#6750A4"
 
     # --- meeting detection ---
     detect_meetings: bool = True          # offer to record when a meeting app starts using the mic

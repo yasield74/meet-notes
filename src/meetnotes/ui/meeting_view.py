@@ -52,6 +52,8 @@ from .common import (
     parse_ts,
     speaker_color,
 )
+from . import theme
+from .icons import icon
 from .player import AudioPlayer, meeting_tracks
 
 _TS_CODE = re.compile(r"`\[(\d{1,2}:\d\d:\d\d)\]`")
@@ -74,31 +76,37 @@ class MeetingView(QWidget):
 
         # ---- header
         self.title_edit = QLineEdit()
-        self.title_edit.setFrame(False)
-        f = self.title_edit.font()
-        f.setPointSizeF(f.pointSizeF() * 1.5)
-        f.setBold(True)
-        self.title_edit.setFont(f)
+        theme.set_variant(self.title_edit, "title")
         self.title_edit.setToolTip("Click to rename the meeting")
         self.title_edit.editingFinished.connect(self._title_edited)
         self.info = QLabel()
-        self.info.setStyleSheet(f"color: {muted_color()};")
+        theme.set_role(self.info, "muted")
+        self.info.setContentsMargins(7, 0, 0, 0)
         self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.ask_btn = QToolButton(text="Ask")
         self.ask_btn.setToolTip("Ask a question about this meeting")
         self.ask_btn.clicked.connect(lambda: self.mid and self.ask_requested.emit(self.mid))
-        self.copy_btn = QToolButton(text="Share ▾")
+        self.copy_btn = QToolButton(text="Share")
         self.copy_btn.setToolTip("Copy, email or export this meeting")
-        self.copy_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.copy_btn.setMenu(self._build_share_menu())
-        self.process_btn = QToolButton(text="Process ▾")
-        self.process_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.process_btn.setMenu(self._build_process_menu())
-        self.folder_btn = QToolButton(text="Open folder")
+        theme.menu_button(self.copy_btn, self._build_share_menu())
+        self.process_btn = QToolButton(text="Process")
+        self.process_btn.setToolTip("Transcribe or summarize again")
+        theme.menu_button(self.process_btn, self._build_process_menu())
+        self.folder_btn = QToolButton()
+        self.folder_btn.setToolTip("Open the meeting folder")
         self.folder_btn.clicked.connect(lambda: self.mid and open_path(self.svc.repo.folder(self.mid)))
-        self.delete_btn = QToolButton(text="Delete")
+        self.delete_btn = QToolButton()
+        self.delete_btn.setToolTip("Delete this meeting")
         self.delete_btn.clicked.connect(self._delete)
+        for b in (self.ask_btn, self.copy_btn):
+            theme.set_variant(b, "tonal")
+        for b in (self.folder_btn, self.delete_btn):
+            theme.set_variant(b, "icon")
+        for b in (self.ask_btn, self.copy_btn, self.process_btn):
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._header_icons()
+        theme.notifier.changed.connect(lambda _t: (self._header_icons(), self.refresh()))
 
         head = QHBoxLayout()
         titles = QVBoxLayout()
@@ -106,12 +114,13 @@ class MeetingView(QWidget):
         titles.addWidget(self.title_edit)
         titles.addWidget(self.info)
         head.addLayout(titles, 1)
+        head.setSpacing(6)
         for b in (self.ask_btn, self.copy_btn, self.process_btn, self.folder_btn, self.delete_btn):
             head.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
 
         # ---- status banner (processing / failed / not processed yet)
         self.banner = QFrame()
-        self.banner.setFrameShape(QFrame.Shape.StyledPanel)
+        self.banner.setProperty("banner", "info")
         self.banner_label = QLabel()
         self.banner_label.setWordWrap(True)
         self.banner_progress = QProgressBar()
@@ -119,7 +128,9 @@ class MeetingView(QWidget):
         self.banner_progress.setTextVisible(False)
         self.banner_btn = QPushButton()
         self.banner_btn.clicked.connect(self._banner_action)
+        theme.set_variant(self.banner_btn, "text")
         bl = QHBoxLayout(self.banner)
+        bl.setContentsMargins(16, 6, 8, 6)
         bl.addWidget(self.banner_label, 1)
         bl.addWidget(self.banner_progress)
         bl.addWidget(self.banner_btn)
@@ -152,11 +163,12 @@ class MeetingView(QWidget):
         self.transcript_view.setOpenLinks(False)
         self.transcript_view.anchorClicked.connect(self._link)
         self.find_edit = QLineEdit(placeholderText="Find in transcript (Enter for next)")
+        self.find_edit.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.find_edit.returnPressed.connect(self._find_next)
         self.follow_check = QCheckBox("Follow playback")
         self.follow_check.setChecked(True)
         tl = QVBoxLayout(transcript_tab)
-        tl.setContentsMargins(0, 4, 0, 0)
+        tl.setContentsMargins(0, 12, 0, 0)
         tbar = QHBoxLayout()
         tbar.addWidget(self.find_edit, 1)
         tbar.addWidget(self.follow_check)
@@ -175,11 +187,11 @@ class MeetingView(QWidget):
             sh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         self.speakers_table.itemChanged.connect(self._speaker_renamed)
         sl = QVBoxLayout(speakers_tab)
-        sl.setContentsMargins(0, 4, 0, 0)
+        sl.setContentsMargins(0, 12, 0, 0)
         hint = QLabel("Double-click a name to change it. ▶ plays a sample so you can tell who is who. "
                       "Names update the transcript, summary and tasks instantly.")
         hint.setWordWrap(True)
-        hint.setStyleSheet(f"color: {muted_color()};")
+        theme.set_role(hint, "muted")
         sl.addWidget(hint)
         sl.addWidget(self.speakers_table)
         self.tabs.addTab(speakers_tab, "Speakers")
@@ -195,7 +207,8 @@ class MeetingView(QWidget):
 
         content = QWidget()
         cl = QVBoxLayout(content)
-        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setContentsMargins(8, 0, 0, 0)
+        cl.setSpacing(10)
         cl.addLayout(head)
         cl.addWidget(self.banner)
         cl.addWidget(self.tabs, 1)
@@ -203,7 +216,10 @@ class MeetingView(QWidget):
 
         self.placeholder = QLabel("Select a meeting, or start a new recording.")
         self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.placeholder.setStyleSheet(f"color: {muted_color()}; font-size: 14pt;")
+        theme.set_role(self.placeholder, "muted")
+        f = self.placeholder.font()
+        f.setPixelSize(16)
+        self.placeholder.setFont(f)
         self._stack = QStackedLayout(self)
         self._stack.addWidget(self.placeholder)
         self._stack.addWidget(content)
@@ -377,7 +393,7 @@ class MeetingView(QWidget):
     def _update_banner(self, job: Job | None) -> None:
         m = self._meeting or {}
         self._banner_job = job
-        style = ""
+        kind = "info"
         if job is not None:
             self._banner_mode = "cancel"
             waiting = job.status == "queued"
@@ -397,7 +413,7 @@ class MeetingView(QWidget):
             self.banner_progress.setVisible(False)
             self.banner_btn.setText("Retry")
             self.banner_btn.setVisible(True)
-            style = "QFrame { background: rgba(224, 49, 49, 0.12); }"
+            kind = "error"
         elif m.get("status") == "recorded":
             self._banner_mode = "process"
             self.banner_label.setText("This recording hasn't been transcribed yet.")
@@ -406,13 +422,18 @@ class MeetingView(QWidget):
             self.banner_btn.setVisible(True)
         elif m.get("status") == "recording":
             self._banner_mode = ""
+            kind = "recording"
             self.banner_label.setText("● Recording in progress. Stop it on the Record page.")
             self.banner_progress.setVisible(False)
             self.banner_btn.setVisible(False)
         else:
             self.banner.hide()
             return
-        self.banner.setStyleSheet(style)
+        if self.banner.property("banner") != kind:
+            self.banner.setProperty("banner", kind)
+            for w in (self.banner, self.banner_label):
+                w.style().unpolish(w)
+                w.style().polish(w)
         self.banner.show()
 
     def _banner_action(self) -> None:
@@ -479,6 +500,13 @@ class MeetingView(QWidget):
         self.refresh()
         self.meeting_changed.emit(self.mid)
 
+    def _header_icons(self) -> None:
+        self.ask_btn.setIcon(icon("auto_awesome", "onSecondaryContainer"))
+        self.copy_btn.setIcon(icon("share", "onSecondaryContainer"))
+        self.process_btn.setIcon(icon("sync", "primary"))
+        self.folder_btn.setIcon(icon("folder_open", "onSurfaceVariant"))
+        self.delete_btn.setIcon(icon("delete", "onSurfaceVariant"))
+
     # ------------------------------------------------------------------ share / export
     def _build_share_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -491,8 +519,9 @@ class MeetingView(QWidget):
         return menu
 
     def _flash(self, text: str) -> None:
-        self.copy_btn.setText(text)
-        QTimer.singleShot(1500, lambda: self.copy_btn.setText("Share ▾"))
+        self.copy_btn.setText(text.replace(" ✓", ""))
+        self.copy_btn.setIcon(icon("check", "onSecondaryContainer"))
+        QTimer.singleShot(1500, lambda: (self.copy_btn.setText("Share"), self._header_icons()))
 
     def _doc(self):
         from ..export import load_doc

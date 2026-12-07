@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QCheckBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -17,7 +16,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..services import Services
-from .common import Debouncer, fmt_date, muted_color, parse_ts
+from . import theme
+from .common import Debouncer, fmt_date, headline, muted_color, parse_ts
+from .icons import icon
 
 PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 
@@ -29,22 +30,22 @@ class TasksPage(QWidget):
     def __init__(self, svc: Services, parent: QWidget | None = None):
         super().__init__(parent)
         self.svc = svc
-        self.filter_edit = QLineEdit(placeholderText="Filter by task, owner or meeting…")
+        self.filter_edit = QLineEdit(placeholderText="Filter by task, owner or meeting")
         self.filter_edit.setClearButtonEnabled(True)
+        theme.set_variant(self.filter_edit, "search")
+        self.filter_edit.addAction(icon("filter_list"), QLineEdit.ActionPosition.LeadingPosition)
         self._debounce = Debouncer(200, self.reload, self)
         self.filter_edit.textChanged.connect(self._debounce.trigger)
-        self.open_only = QCheckBox("Open only")
-        self.open_only.setChecked(True)
+        self.open_only = theme.chip("Open only", checked=True)
         self.open_only.toggled.connect(self.reload)
-        self.mine_only = QCheckBox("Mine only")
+        self.mine_only = theme.chip("Mine only")
         self.mine_only.toggled.connect(self.reload)
         self.count_label = QLabel()
-        self.count_label.setStyleSheet(f"color: {muted_color()};")
+        theme.set_role(self.count_label, "muted")
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Done", "Task", "Owner", "Due", "Priority", "Meeting", "Date"])
         self.tree.setRootIsDecorated(False)
-        self.tree.setAlternatingRowColors(True)
         self.tree.setSortingEnabled(False)
         h = self.tree.header()
         h.setStretchLastSection(False)
@@ -57,16 +58,22 @@ class TasksPage(QWidget):
         self.tree.itemDoubleClicked.connect(self._double_clicked)
 
         top = QHBoxLayout()
+        top.setSpacing(8)
         top.addWidget(self.filter_edit, 1)
+        top.addSpacing(8)
         top.addWidget(self.open_only)
         top.addWidget(self.mine_only)
+        top.addSpacing(8)
         top.addWidget(self.count_label)
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        lay.addWidget(headline("Tasks"))
         lay.addLayout(top)
         lay.addWidget(self.tree)
         hint = QLabel("Tick a task when it's done. Double-click a task to open its meeting at the moment it "
                       "was agreed.")
-        hint.setStyleSheet(f"color: {muted_color()};")
+        theme.set_role(hint, "muted")
         lay.addWidget(hint)
 
     def showEvent(self, e) -> None:
@@ -100,7 +107,7 @@ class TasksPage(QWidget):
                 f.setBold(True)
                 it.setFont(2, f)
             if r["priority"] == "high":
-                it.setForeground(4, QColor("#e03131"))
+                it.setForeground(4, QColor(theme.current().error))
             for c in (5, 6):
                 it.setForeground(c, muted)
             if r["done"]:

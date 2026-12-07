@@ -35,14 +35,14 @@ def main() -> int:
         sock.waitForBytesWritten(300)
         return 0
 
-    from .common import app_icon
-
-    app.setWindowIcon(app_icon())
-
     from ..services import open_services
+    from . import theme
+    from .common import app_icon
     from .main_window import MainWindow
 
     svc = open_services()
+    theme.apply(app, svc.settings.theme_mode, svc.settings.theme_color)
+    app.setWindowIcon(app_icon())
     win = MainWindow(svc)
 
     server = QLocalServer(app)

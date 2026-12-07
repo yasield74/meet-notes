@@ -11,13 +11,10 @@ from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
     QProgressBar,
-    QPushButton,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -28,11 +25,13 @@ from ..detect.meeting_watcher import MeetingWatcher, MicUser, default_probe
 from ..pipeline.process import AUDIO_EXTS, import_file
 from ..pipeline.queue import Job
 from ..services import Services
+from . import theme
 from .ask_page import AskPage
 from .common import app_icon
 from .hotkey import GlobalHotkey
 from .meeting_prompt import RecordPrompt, StopPrompt
 from .meetings_page import MeetingsPage
+from .nav_rail import NavRail
 from .queue_page import QueuePage
 from .record_page import RecordPage
 from .search_page import SearchPage
@@ -74,42 +73,31 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(p)
 
         # ---- sidebar
-        self.nav = QListWidget()
-        self.nav.setFixedWidth(170)
-        self.nav.setFrameShape(QListWidget.Shape.NoFrame)
-        self.nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.nav.setStyleSheet("QListWidget { background: transparent; font-size: 11pt; }"
-                               "QListWidget::item { padding: 9px 10px; border-radius: 6px; }"
-                               "QListWidget::item:selected { background: palette(highlight);"
-                               " color: palette(highlighted-text); }")
-        for text in ("●  Record", "Meetings", "Tasks", "Search", "Ask", "Queue"):
-            self.nav.addItem(QListWidgetItem(text))
+        self.nav = NavRail()
+        for icon_name, text in (("mic", "Record"), ("event_note", "Meetings"), ("task_alt", "Tasks"),
+                                ("search", "Search"), ("auto_awesome", "Ask"), ("pending_actions", "Queue")):
+            self.nav.add_item(icon_name, text)
+        self.nav.add_action("settings", "Settings", self.open_settings)
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
-        settings_btn = QPushButton("Settings")
-        settings_btn.setFlat(True)
-        settings_btn.clicked.connect(self.open_settings)
 
-        side = QWidget()
-        sl = QVBoxLayout(side)
-        sl.setContentsMargins(8, 12, 4, 8)
-        logo = QLabel("<b style='font-size:15pt'>MeetNotes</b>")
-        sl.addWidget(logo)
-        sl.addSpacing(8)
-        sl.addWidget(self.nav, 1)
-        sl.addWidget(settings_btn)
-
+        # pages sit on a rounded surface pane next to the rail (M3 canonical layout)
+        pane = QWidget(objectName="contentPane")
+        pane.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        pl = QVBoxLayout(pane)
+        pl.setContentsMargins(20, 16, 20, 12)
+        pl.addWidget(self.stack)
         central = QWidget()
         cl = QHBoxLayout(central)
-        cl.setContentsMargins(0, 0, 8, 0)
-        cl.addWidget(side)
-        cl.addWidget(self.stack, 1)
+        cl.setContentsMargins(0, 0, 12, 0)
+        cl.setSpacing(0)
+        cl.addWidget(self.nav)
+        cl.addWidget(pane, 1)
         self.setCentralWidget(central)
 
         # ---- status bar: current job
         self.job_label = QLabel()
         self.job_progress = QProgressBar()
-        self.job_progress.setMaximumWidth(160)
-        self.job_progress.setMaximumHeight(12)
+        self.job_progress.setFixedWidth(160)
         self.job_progress.setTextVisible(False)
         self.job_progress.hide()
         self.statusBar().addPermanentWidget(self.job_label)
@@ -125,6 +113,7 @@ class MainWindow(QMainWindow):
         self.meetings_page.view.ask_requested.connect(self.ask_about)
         self.record_page.recording_started.connect(self._consent_reminder)
         self.tasks_page.changed.connect(self.meetings_page.reload)
+        theme.notifier.changed.connect(self._theme_changed)
 
         self._bridge = _JobBridge(self)
         self._bridge.job.connect(self._on_job)
@@ -174,6 +163,18 @@ class MainWindow(QMainWindow):
         self.nav.setCurrentRow(SEARCH)
         self.search_page.focus()
 
+    def _theme_changed(self, _t=None) -> None:
+        """Redraw what bakes theme colors into HTML or item data."""
+        on = self.record_page.is_recording
+        QApplication.setWindowIcon(app_icon())
+        self.tray.setIcon(app_icon(recording=on))
+        self.setWindowIcon(app_icon(recording=on))
+        self.meetings_page.reload()
+        self.tasks_page.reload()
+        self.queue_page.reload()
+        self.search_page.run()
+        self.ask_page._render()
+
     def bring_to_front(self) -> None:
         self.showNormal()
         self.raise_()
@@ -195,8 +196,8 @@ class MainWindow(QMainWindow):
         self.tray.setToolTip("MeetNotes: recording" if on else "MeetNotes")
         self.setWindowTitle("● Recording | MeetNotes" if on else "MeetNotes")
         self.record_action.setText("Stop recording" if on else "Start recording")
-        self.nav.item(RECORD).setText("●  Recording…" if on else "●  Record")
-        self.nav.item(RECORD).setForeground(Qt.GlobalColor.red if on else self.nav.palette().text().color())
+        self.nav.set_label(RECORD, "Recording" if on else "Record")
+        self.nav.set_alert(RECORD, on)
 
     def _recording_finished(self, mid: str) -> None:
         self._call_app = None
@@ -259,7 +260,7 @@ class MainWindow(QMainWindow):
         if running is None:
             self.job_label.setText(f"{len(active)} waiting" if active else "")
             self.job_progress.hide()
-            self.nav.item(QUEUE).setText("Queue")
+            self.nav.set_badge(QUEUE, "")
             return
         m = self.svc.repo.get_meeting(running.meeting_id)
         title = ((m or {}).get("title") or running.meeting_id)[:40]
@@ -269,7 +270,7 @@ class MainWindow(QMainWindow):
         self.job_progress.setRange(0, 100 if running.progress else 0)
         self.job_progress.setValue(int(running.progress * 100))
         self.job_progress.show()
-        self.nav.item(QUEUE).setText(f"Queue ({len(active)})")
+        self.nav.set_badge(QUEUE, str(len(active)))
 
     # ================================================================== settings / hotkey
     def open_settings(self) -> None:

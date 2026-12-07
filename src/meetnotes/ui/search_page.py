@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 from ..llm.summarizer import fmt_ts
 from ..services import Services
-from .common import Debouncer, fmt_date, muted_color
+from . import theme
+from .common import Debouncer, fmt_date, headline, muted_color
+from .icons import icon
 
 _OPEN, _CLOSE = "\x02", "\x03"
 
@@ -22,19 +25,23 @@ class SearchPage(QWidget):
         self.svc = svc
         self.query = QLineEdit(placeholderText="Search everything that was said, e.g. “budget deadline”")
         self.query.setClearButtonEnabled(True)
-        f = self.query.font()
-        f.setPointSizeF(f.pointSizeF() * 1.2)
-        self.query.setFont(f)
+        theme.set_variant(self.query, "search")
+        self.query.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self._debounce = Debouncer(250, self.run, self)
         self.query.textChanged.connect(self._debounce.trigger)
         self.query.returnPressed.connect(self.run)
         self.results = QListWidget()
-        self.results.setAlternatingRowColors(True)
+        self.results.setSpacing(2)
+        self.results.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.results.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.results.itemActivated.connect(self._open)
         self.results.itemClicked.connect(self._open)
         self.count = QLabel()
-        self.count.setStyleSheet(f"color: {muted_color()};")
+        theme.set_role(self.count, "muted")
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        lay.addWidget(headline("Search"))
         lay.addWidget(self.query)
         lay.addWidget(self.count)
         lay.addWidget(self.results, 1)
@@ -62,12 +69,31 @@ class SearchPage(QWidget):
             label = QLabel(text)
             label.setTextFormat(Qt.TextFormat.RichText)
             label.setWordWrap(True)
-            label.setContentsMargins(6, 4, 6, 4)
+            label.setContentsMargins(16, 10, 16, 10)
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            item.setSizeHint(label.sizeHint())
+            item.setSizeHint(self._row_size(label))
             self.results.addItem(item)
             self.results.setItemWidget(item, label)
 
     def _open(self, item: QListWidgetItem) -> None:
         mid, start = item.data(Qt.ItemDataRole.UserRole)
         self.open_meeting.emit(mid, start)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        for i in range(self.results.count()):
+            item = self.results.item(i)
+            label = self.results.itemWidget(item)
+            if label is not None:
+                item.setSizeHint(self._row_size(label))
+
+    def _row_size(self, label: QLabel) -> QSize:
+        """Height of a word-wrapped rich-text row at the list's current width."""
+        width = max(200, self.results.viewport().width() - 8)
+        m = label.contentsMargins()
+        doc = QTextDocument()
+        doc.setDefaultFont(label.font())
+        doc.setDocumentMargin(0)
+        doc.setHtml(label.text())
+        doc.setTextWidth(width - m.left() - m.right())
+        return QSize(width, int(doc.size().height()) + m.top() + m.bottom() + 16)  # + item padding (QSS)

@@ -6,7 +6,9 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
+from . import theme
 from .common import app_icon
+from .icons import icon
 
 
 class _Toast(QWidget):
@@ -17,33 +19,38 @@ class _Toast(QWidget):
                          | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)  # rounded corners
         self.remaining = timeout_s
         frame = QFrame(self)
         frame.setObjectName("toast")
-        frame.setStyleSheet("#toast { background: palette(window); border: 1px solid palette(mid);"
-                            " border-radius: 10px; }")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(frame)
         self.body = QVBoxLayout(frame)
-        self.body.setContentsMargins(16, 14, 16, 14)
+        self.body.setContentsMargins(20, 16, 16, 16)
+        self.body.setSpacing(10)
         head = QHBoxLayout()
         logo = QLabel()
         logo.setPixmap(app_icon().pixmap(22, 22))
         head.addWidget(logo)
         self.title = QLabel()
-        self.title.setStyleSheet("font-weight: bold;")
+        theme.set_role(self.title, "title")
         head.addWidget(self.title, 1)
-        close = QPushButton("✕")
-        close.setFlat(True)
-        close.setFixedWidth(26)
+        from PySide6.QtWidgets import QToolButton
+
+        close = QToolButton()
+        close.setIcon(icon("close"))
+        close.setToolTip("Close")
+        theme.set_variant(close, "icon")
         close.clicked.connect(self.dismiss)
         head.addWidget(close)
         self.body.addLayout(head)
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.body.addWidget(self.text)
+        theme.set_role(self.text, "muted")
         self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
         self.buttons.addStretch(1)
         self.setFixedWidth(380)
         self._timer = QTimer(self, interval=1000)
@@ -95,11 +102,12 @@ class RecordPrompt(_Toast):
         self.title_edit = QLineEdit(placeholderText="Meeting title (optional)")
         self.body.addWidget(self.title_edit)
         later = QPushButton("Not now")
+        theme.set_variant(later, "text")
         later.clicked.connect(self.dismiss)
-        rec = QPushButton("● Record")
+        rec = QPushButton("Record")
         rec.setDefault(True)
-        rec.setStyleSheet("QPushButton { background: #e03131; color: white; padding: 5px 14px;"
-                          " border-radius: 5px; font-weight: bold; }")
+        theme.set_variant(rec, "danger")
+        rec.setIcon(icon("fiber_manual_record", "onError", filled=True))
         rec.clicked.connect(self._record)
         self.title_edit.returnPressed.connect(self._record)
         self.buttons.addWidget(later)
@@ -129,9 +137,12 @@ class StopPrompt(_Toast):
         self.app_name = app_name
         self.title.setText("Meeting ended?")
         keep = QPushButton("Keep recording")
+        theme.set_variant(keep, "text")
         keep.clicked.connect(self._keep)
         stop = QPushButton("Stop now")
         stop.setDefault(True)
+        theme.set_variant(stop, "filled")
+        stop.setIcon(icon("stop", "onPrimary", filled=True))
         stop.clicked.connect(self._stop)
         self.buttons.addWidget(keep)
         self.buttons.addWidget(stop)

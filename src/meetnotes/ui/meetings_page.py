@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -23,12 +22,11 @@ from PySide6.QtWidgets import (
 from ..pipeline.process import AUDIO_EXTS
 from ..pipeline.queue import Job
 from ..services import Services
-from .common import BUSY, STATUS_TEXT, Debouncer, dot_icon, fmt_date, fmt_duration, muted_color, open_path
+from . import theme
+from .common import BUSY, STATUS_TEXT, Debouncer, fmt_date, fmt_duration, headline, open_path, status_color
+from .icons import icon
+from .list_items import TwoLineDelegate, set_row
 from .meeting_view import MeetingView
-
-STATUS_COLORS = {"recording": "#e03131", "error": "#e03131", "ready": "#2fb344", "queued": "#868e96",
-                 "transcribing": "#f59f00", "summarizing": "#f59f00", "recorded": "#4dabf7",
-                 "transcribed": "#4dabf7"}
 FILE_FILTER = "Audio or video (" + " ".join(f"*{e}" for e in sorted(AUDIO_EXTS)) + ")"
 
 
@@ -39,11 +37,15 @@ class MeetingsPage(QWidget):
         super().__init__(parent)
         self.svc = svc
 
-        self.search = QLineEdit(placeholderText="Search titles, summaries and transcripts…")
+        self.search = QLineEdit(placeholderText="Search meetings")
+        self.search.setToolTip("Searches titles, summaries and transcripts")
         self.search.setClearButtonEnabled(True)
+        theme.set_variant(self.search, "search")
+        self._search_icon = self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self._search_debounce = Debouncer(250, self.reload, self)
         self.search.textChanged.connect(self._search_debounce.trigger)
-        self.import_btn = QPushButton("Import…")
+        self.import_btn = QPushButton("Import")
+        self.import_btn.setIcon(icon("upload_file", "onSecondaryContainer"))
         self.import_btn.setToolTip("Process an existing recording (mp4, m4a, mp3, wav…). You can also drop "
                                    "files onto the window.")
         self.import_btn.clicked.connect(self._pick_files)
@@ -52,7 +54,11 @@ class MeetingsPage(QWidget):
         self.list.setHeaderLabels(["Meeting", "Date", "Length", "Tasks"])
         self.list.setRootIsDecorated(False)
         self.list.setUniformRowHeights(True)
-        self.list.setAlternatingRowColors(True)
+        self.list.setHeaderHidden(True)
+        self.list.setMouseTracking(True)
+        self.list.setItemDelegate(TwoLineDelegate(self.list, 68))
+        for c in (1, 2, 3):
+            self.list.setColumnHidden(c, True)
         h = self.list.header()
         h.setStretchLastSection(False)
         h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -64,7 +70,9 @@ class MeetingsPage(QWidget):
 
         left = QWidget()
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setContentsMargins(0, 0, 8, 0)
+        ll.setSpacing(12)
+        ll.addWidget(headline("Meetings"))
         top = QHBoxLayout()
         top.addWidget(self.search, 1)
         top.addWidget(self.import_btn)
@@ -80,7 +88,7 @@ class MeetingsPage(QWidget):
         split.addWidget(self.view)
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
-        split.setSizes([420, 900])
+        split.setSizes([400, 900])
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(split)
@@ -96,25 +104,24 @@ class MeetingsPage(QWidget):
         q = self.search.text().strip() or None
         self.list.blockSignals(True)
         self.list.clear()
-        muted = QColor(muted_color())
         restore = None
         for m in self.svc.repo.list_meetings(query=q):
             status = m["status"] or ""
             it = QTreeWidgetItem([m["title"] or m["id"], fmt_date(m["started_at"]),
                                   fmt_duration(m["duration_sec"]), str(m["open_tasks"] or "")])
             it.setData(0, Qt.ItemDataRole.UserRole, m["id"])
-            it.setIcon(0, dot_icon(STATUS_COLORS.get(status, "#868e96")))
+            bits = [fmt_date(m["started_at"]), fmt_duration(m["duration_sec"])]
+            if status != "ready":
+                bits.append(STATUS_TEXT.get(status, status).lstrip("● "))
+            set_row(it, title=m["title"] or m["id"], supporting="  ·  ".join(b for b in bits if b),
+                    dot=status_color(status), italic=status in BUSY,
+                    badge=str(m["open_tasks"]) if m["open_tasks"] else "")
             tip = STATUS_TEXT.get(status, status)
             if m.get("tldr"):
                 tip += "\n\n" + m["tldr"]
+            if m["open_tasks"]:
+                tip += f"\n\n{m['open_tasks']} open action item{'s' if m['open_tasks'] > 1 else ''}"
             it.setToolTip(0, tip)
-            it.setToolTip(3, f"{m['open_tasks']} open action items" if m["open_tasks"] else "")
-            for c in (1, 2, 3):
-                it.setForeground(c, muted)
-            if status in BUSY:
-                f = it.font(0)
-                f.setItalic(True)
-                it.setFont(0, f)
             self.list.addTopLevelItem(it)
             if m["id"] == current:
                 restore = it

@@ -21,7 +21,9 @@ from PySide6.QtWidgets import (
 from ..llm.ask import Answer, AskEngine
 from ..llm.summarizer import fmt_ts
 from ..services import Services
-from .common import fmt_date, muted_color
+from . import theme
+from .common import fmt_date, headline
+from .icons import icon
 
 EXAMPLES = (
     "What are my open action items?",
@@ -63,17 +65,20 @@ class AskPage(QWidget):
         self._stop = threading.Event()
         self._busy = False
 
-        title = QLabel("<b style='font-size:13pt'>Ask your meetings</b>")
+        title = headline("Ask your meetings")
         self.scope = QComboBox()
         self.scope.addItem("All meetings", (None, None))
         self.scope.addItem("Last 7 days", (None, 7))
         self.scope.addItem("Last 30 days", (None, 30))
         self.scope.setToolTip("Which meetings to search")
         self.new_btn = QPushButton("New chat")
+        theme.set_variant(self.new_btn, "outlined")
+        self.new_btn.setIcon(icon("add", "primary"))
         self.new_btn.clicked.connect(self.clear)
         top = QHBoxLayout()
+        top.setSpacing(8)
         top.addWidget(title, 1)
-        top.addWidget(QLabel("Search in:"))
+        top.addWidget(QLabel("Search in"))
         top.addWidget(self.scope)
         top.addWidget(self.new_btn)
 
@@ -81,21 +86,24 @@ class AskPage(QWidget):
         self.view.setOpenLinks(False)
         self.view.anchorClicked.connect(self._link)
         self.status = QLabel()
-        self.status.setStyleSheet(f"color: {muted_color()};")
+        theme.set_role(self.status, "muted")
 
         self.input = QLineEdit(placeholderText="Ask anything, e.g. “What did Maria say about the launch date?”")
-        f = self.input.font()
-        f.setPointSizeF(f.pointSizeF() * 1.15)
-        self.input.setFont(f)
+        theme.set_variant(self.input, "search")
+        self.input.addAction(icon("auto_awesome", "primary"), QLineEdit.ActionPosition.LeadingPosition)
         self.input.returnPressed.connect(self.ask)
         self.ask_btn = QPushButton("Ask")
         self.ask_btn.setDefault(True)
+        theme.set_variant(self.ask_btn, "filled")
+        self.ask_btn.setIcon(icon("send", "onPrimary"))
         self.ask_btn.clicked.connect(self._ask_or_stop)
         bottom = QHBoxLayout()
         bottom.addWidget(self.input, 1)
         bottom.addWidget(self.ask_btn)
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
         lay.addLayout(top)
         lay.addWidget(self.view, 1)
         lay.addWidget(self.status)
@@ -153,6 +161,7 @@ class AskPage(QWidget):
         self._busy = True
         self._stop.clear()
         self.ask_btn.setText("Stop")
+        self.ask_btn.setIcon(icon("stop", "onPrimary", filled=True))
         self.new_btn.setEnabled(False)
         self.scope.setEnabled(False)
         self._render()
@@ -197,6 +206,7 @@ class AskPage(QWidget):
     def _done(self) -> None:
         self._busy = False
         self.ask_btn.setText("Ask")
+        self.ask_btn.setIcon(icon("send", "onPrimary"))
         self.new_btn.setEnabled(True)
         self.scope.setEnabled(True)
         self._render()

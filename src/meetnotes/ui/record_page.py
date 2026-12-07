@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -24,13 +23,10 @@ from ..audio.recorder import Recorder
 from ..config import IS_MAC
 from ..pipeline.process import write_meta
 from ..services import Services
-from .common import fmt_clock, muted_color
+from . import theme
+from .common import card, fmt_clock, headline
 from .devices_widget import DeviceSelector
-
-IDLE_STYLE = ("QPushButton { background: #e03131; color: white; border-radius: 22px; font-size: 13pt;"
-              " font-weight: 600; padding: 10px 28px; } QPushButton:hover { background: #c92a2a; }")
-REC_STYLE = ("QPushButton { background: #343a40; color: white; border-radius: 22px; font-size: 13pt;"
-             " font-weight: 600; padding: 10px 28px; } QPushButton:hover { background: #212529; }")
+from .icons import icon
 SILENT_WARNING_AFTER = 30.0  # seconds without any mic signal before warning
 
 
@@ -57,8 +53,12 @@ class RecordPage(QWidget):
         self.process_check.setChecked(svc.settings.process_after_recording)
         self.process_check.toggled.connect(self._process_toggled)
 
-        meeting_box = QGroupBox("Meeting")
-        form = QFormLayout(meeting_box)
+        meeting_box, ml = card("Meeting")
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setVerticalSpacing(10)
+        ml.addLayout(form)
+        ml.addStretch(1)
         form.addRow("Title:", self.title_edit)
         form.addRow("Other speakers:", self.speakers_spin)
         form.addRow("", self.mic_only)
@@ -66,28 +66,30 @@ class RecordPage(QWidget):
 
         # ---- devices
         self.devices = DeviceSelector(svc.settings)
-        dev_box = QGroupBox("Audio")
-        dl = QVBoxLayout(dev_box)
+        dev_box, dl = card("Audio")
         dl.addWidget(self.devices)
-        hint = QLabel("Play something or talk: the bar of the channel you'll record should move. "
-                      "“Listen to” must be the output your meeting app plays through.")
+        hint = theme.set_role(QLabel("Play something or talk: the bar of the channel you'll record should "
+                                     "move. “Listen to” must be the output your meeting app plays through."),
+                              "muted")
         hint.setWordWrap(True)
-        hint.setStyleSheet(f"color: {muted_color()};")
         dl.addWidget(hint)
+        dl.addStretch(1)
         self.mic_only.toggled.connect(lambda on: (self.devices.system_combo.setEnabled(not on),
                                                   self.devices.system_meter.setEnabled(not on)))
 
         # ---- record button + timer
-        self.record_btn = QPushButton("●  Start recording")
-        self.record_btn.setStyleSheet(IDLE_STYLE)
+        self.record_btn = QPushButton()
+        self.record_btn.setIconSize(QSize(24, 24))
+        self._style_record_button(False)
+        theme.notifier.changed.connect(lambda _t: self._style_record_button(self.is_recording))
         self.record_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.record_btn.clicked.connect(self.toggle)
         self.timer_label = QLabel("")
         f = self.timer_label.font()
-        f.setPointSizeF(f.pointSizeF() * 2)
-        f.setFamily("Consolas")
+        f.setPixelSize(36)
+        f.setStyleHint(f.StyleHint.Monospace)
         self.timer_label.setFont(f)
-        self.status_label = QLabel("")
+        self.status_label = theme.set_role(QLabel(""), "muted")
         self.status_label.setWordWrap(True)
         rec_row = QHBoxLayout()
         rec_row.addWidget(self.record_btn)
@@ -96,24 +98,28 @@ class RecordPage(QWidget):
         rec_row.addStretch(1)
 
         # ---- notes during the meeting
-        notes_box = QGroupBox("Notes")
+        notes_box, nl = card("Notes")
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Type notes while you record. Ctrl+T inserts the current time, so you "
                                       "can jump to that moment later.")
         self.stamp_btn = QToolButton(text="Insert time (Ctrl+T)")
+        self.stamp_btn.setIcon(icon("schedule", "primary"))
+        self.stamp_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.stamp_btn.clicked.connect(self._insert_timestamp)
         QShortcut(QKeySequence("Ctrl+T"), self.notes, self._insert_timestamp,
                   context=Qt.ShortcutContext.WidgetShortcut)
-        nl = QVBoxLayout(notes_box)
         nl.addWidget(self.notes)
         nl.addWidget(self.stamp_btn, 0, Qt.AlignmentFlag.AlignRight)
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        lay.addWidget(headline("New recording"))
         top = QHBoxLayout()
+        top.setSpacing(12)
         top.addWidget(meeting_box, 1)
         top.addWidget(dev_box, 1)
         lay.addLayout(top)
-        lay.addSpacing(8)
         lay.addLayout(rec_row)
         lay.addWidget(self.status_label)
         lay.addWidget(notes_box, 1)
@@ -122,6 +128,17 @@ class RecordPage(QWidget):
         self._tick_timer.timeout.connect(self._tick)
         self._notes_timer = QTimer(self, interval=10_000)  # keep notes on disk in case of a crash
         self._notes_timer.timeout.connect(self._save_notes)
+
+    def _style_record_button(self, recording: bool) -> None:
+        """M3 extended FAB: red 'Start recording', or a tonal 'Stop recording' while recording."""
+        if recording:
+            theme.set_variant(self.record_btn, "fab")
+            self.record_btn.setIcon(icon("stop", "onPrimaryContainer", filled=True))
+            self.record_btn.setText("Stop recording")
+        else:
+            theme.set_variant(self.record_btn, "fab-danger")
+            self.record_btn.setIcon(icon("fiber_manual_record", "onError", filled=True))
+            self.record_btn.setText("Start recording")
 
     # ------------------------------------------------------------------ visibility: meters only when shown
     def showEvent(self, e) -> None:
@@ -178,10 +195,9 @@ class RecordPage(QWidget):
         self.svc.repo.ingest(folder)
         self.devices.set_locked(True)
         self.mic_only.setEnabled(False)
-        self.record_btn.setText("■  Stop recording")
-        self.record_btn.setStyleSheet(REC_STYLE)
+        self._style_record_button(True)
         self.status_label.setText(f"Recording to {folder}")
-        self.status_label.setStyleSheet(f"color: {muted_color()};")
+        theme.set_role(self.status_label, "muted")
         self._tick_timer.start()
         self._notes_timer.start()
         self.recording_changed.emit(True)
@@ -214,8 +230,7 @@ class RecordPage(QWidget):
         self.speakers_spin.setValue(0)
         self.devices.set_locked(False)
         self.mic_only.setEnabled(True)
-        self.record_btn.setText("●  Start recording")
-        self.record_btn.setStyleSheet(IDLE_STYLE)
+        self._style_record_button(False)
         self.timer_label.setText("")
         self.status_label.setText(f"Saved {fmt_clock(rec.elapsed)} of audio.")
         self.devices.show_levels({})
@@ -244,10 +259,11 @@ class RecordPage(QWidget):
                                 "Security → Microphone." if IS_MAC else "not muted in Windows/Sonar."))
         if problems:
             self.status_label.setText("⚠ " + "  ".join(problems))
-            self.status_label.setStyleSheet("color: #d9480f;")
-        elif self.status_label.styleSheet() != f"color: {muted_color()};":
+            if self.status_label.property("role") != "warning":
+                theme.set_role(self.status_label, "warning")
+        elif self.status_label.property("role") != "muted":
             self.status_label.setText(f"Recording to {rec.dir}")
-            self.status_label.setStyleSheet(f"color: {muted_color()};")
+            theme.set_role(self.status_label, "muted")
 
     # ------------------------------------------------------------------ notes
     def _insert_timestamp(self) -> None:

@@ -6,9 +6,11 @@ import shutil
 from importlib import resources
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -30,8 +32,14 @@ from PySide6.QtWidgets import (
 
 from ..config import IS_APPLE_SILICON, IS_MAC
 from ..services import Services
-from .common import list_ollama_models, list_prompt_templates, muted_color, open_path
+from . import theme
+from .common import list_ollama_models, list_prompt_templates, open_path
 from .devices_widget import DeviceSelector
+from .icons import icon
+
+THEME_MODES = [("Follow system", "system"), ("Light", "light"), ("Dark", "dark")]
+THEME_COLORS = [("System accent", "system"), ("Purple", "#6750A4"), ("Blue", "#0061A4"), ("Teal", "#006A6A"),
+                ("Green", "#386A20"), ("Amber", "#7D5700"), ("Red", "#B3261E"), ("Pink", "#984061")]
 
 WHISPER_MODELS = ["large-v3-turbo", "large-v3", "distil-large-v3", "medium.en", "small.en", "base.en"]
 
@@ -39,7 +47,7 @@ WHISPER_MODELS = ["large-v3-turbo", "large-v3", "distil-large-v3", "medium.en", 
 def _hint(text: str) -> QLabel:
     lbl = QLabel(text)
     lbl.setWordWrap(True)
-    lbl.setStyleSheet(f"color: {muted_color()};")
+    theme.set_role(lbl, "muted")
     lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
     lbl.setOpenExternalLinks(True)
     return lbl
@@ -77,6 +85,26 @@ class SettingsDialog(QDialog):
         f.addRow("Start/stop hotkey:", row)
         f.addRow("", _hint("Works from any app, even when MeetNotes is hidden."
                            + (" On a Mac, Ctrl here means ⌘ (Command)." if IS_MAC else "")))
+
+        # appearance (previewed live, reverted on Cancel)
+        self._orig_theme = (s.theme_mode, s.theme_color)
+        self.theme_mode = QComboBox()
+        for label, value in THEME_MODES:
+            self.theme_mode.addItem(label, value)
+        self.theme_mode.setCurrentIndex(max(0, self.theme_mode.findData(s.theme_mode)))
+        self.theme_color = QComboBox()
+        for label, value in THEME_COLORS:
+            self.theme_color.addItem(self._swatch(value), label, value)
+        if self.theme_color.findData(s.theme_color) < 0:
+            self.theme_color.addItem(self._swatch(s.theme_color), s.theme_color.upper(), s.theme_color)
+        self.theme_color.addItem(icon("palette"), "Custom…", "custom")
+        self.theme_color.setCurrentIndex(max(0, self.theme_color.findData(s.theme_color)))
+        self._last_color = self.theme_color.currentIndex()
+        self.theme_mode.currentIndexChanged.connect(self._preview_theme)
+        self.theme_color.currentIndexChanged.connect(self._color_picked)
+        f.addRow("Theme:", self.theme_mode)
+        f.addRow("Color:", self.theme_color)
+        f.addRow("", _hint("“System accent” uses your " + ("macOS" if IS_MAC else "Windows") + " accent color."))
         tabs.addTab(general, "General")
 
         # ---- audio
@@ -242,7 +270,49 @@ class SettingsDialog(QDialog):
 
     def done(self, r: int) -> None:
         self.devices.stop_monitoring()
+        if r != QDialog.DialogCode.Accepted and self._theme_value() != self._orig_theme:
+            theme.apply(QApplication.instance(), *self._orig_theme)
         super().done(r)
+
+    # ------------------------------------------------------------------ appearance
+    @staticmethod
+    def _swatch(value: str):
+        from PySide6.QtGui import QIcon, QPainter, QPixmap
+
+        color = (theme.system_accent() or theme.FALLBACK_SEED) if value == "system" else value
+        pm = QPixmap(32, 32)
+        pm.fill(QColor(0, 0, 0, 0))
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QColor(0, 0, 0, 0))
+        p.setBrush(QColor(color))
+        p.drawEllipse(4, 4, 24, 24)
+        p.end()
+        return QIcon(pm)
+
+    def _theme_value(self) -> tuple[str, str]:
+        return self.theme_mode.currentData(), self.theme_color.currentData()
+
+    def _color_picked(self, index: int) -> None:
+        if self.theme_color.itemData(index) == "custom":
+            start = QColor(theme.current().primary)
+            c = QColorDialog.getColor(start, self, "Theme color")
+            self.theme_color.blockSignals(True)
+            if c.isValid():
+                value = c.name()
+                i = self.theme_color.findData(value)
+                if i < 0:
+                    i = self.theme_color.count() - 1  # just before "Custom…"
+                    self.theme_color.insertItem(i, self._swatch(value), value.upper(), value)
+                self.theme_color.setCurrentIndex(i)
+            else:
+                self.theme_color.setCurrentIndex(self._last_color)
+            self.theme_color.blockSignals(False)
+        self._last_color = self.theme_color.currentIndex()
+        self._preview_theme()
+
+    def _preview_theme(self) -> None:
+        theme.apply(QApplication.instance(), *self._theme_value())
 
     def accept(self) -> None:
         s = self.svc.settings
@@ -269,6 +339,7 @@ class SettingsDialog(QDialog):
         s.consent_reminder = self.consent.isChecked()
         s.consent_message = self.consent_message.toPlainText().strip() or s.consent_message
         s.delete_audio_after_days = self.audio_days.value()
+        s.theme_mode, s.theme_color = self._theme_value()
         s.save()
         super().accept()
 

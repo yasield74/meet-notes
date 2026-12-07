@@ -9,8 +9,8 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ..audio.devices import level_to_meter
 
@@ -76,20 +76,31 @@ def parse_ts(ts: str | None) -> float | None:
 
 
 def is_dark() -> bool:
-    return QApplication.palette().color(QPalette.ColorRole.Window).lightness() < 128
+    from . import theme
+
+    return theme.current().dark
 
 
-_SPEAKER_HUES = [210, 25, 140, 280, 350, 180, 50, 320, 100, 240]
+_SPEAKER_HUES = [250, 30, 150, 300, 0, 190, 75, 330, 110, 220]
 
 
 def speaker_color(index: int) -> str:
-    """A readable color for the n-th speaker, in light and dark themes."""
-    c = QColor.fromHsl(_SPEAKER_HUES[index % len(_SPEAKER_HUES)], 170, 170 if is_dark() else 90)
-    return c.name()
+    """A readable color for the n-th speaker, harmonized with the M3 theme (light and dark)."""
+    from . import theme
+
+    return theme.current().custom(_SPEAKER_HUES[index % len(_SPEAKER_HUES)], 52)
 
 
 def muted_color() -> str:
-    return QApplication.palette().color(QPalette.ColorRole.PlaceholderText).name()
+    from . import theme
+
+    return theme.current().on_surface_variant
+
+
+def status_color(status: str) -> str:
+    from . import theme
+
+    return theme.current().status_color(status)
 
 
 def open_path(path: Path) -> None:
@@ -117,14 +128,16 @@ def app_icon(recording: bool = False, size: int = 64) -> QIcon:
     tail.lineTo(14 * s, 58 * s)
     tail.lineTo(30 * s, 44 * s)
     bubble = bubble.united(tail)
-    p.fillPath(bubble, QColor("#2f6fde"))
+    from . import theme
+
+    p.fillPath(bubble, QColor(theme.current().primary if theme._current else "#6750A4"))
     p.setPen(QPen(QColor("white"), 4 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     for i, h in enumerate((8, 18, 12, 22, 10)):  # a little waveform
         x = (17 + i * 7.5) * s
         p.drawLine(int(x), int((26 - h / 2) * s), int(x), int((26 + h / 2) * s))
     if recording:
         p.setPen(QPen(QColor("white"), 3 * s))
-        p.setBrush(QColor("#e5322d"))
+        p.setBrush(QColor("#d93025"))
         p.drawEllipse(QRectF(36 * s, 32 * s, 26 * s, 26 * s))
     p.end()
     return QIcon(pm)
@@ -170,20 +183,23 @@ class LevelMeter(QWidget):
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        bg = self.palette().color(QPalette.ColorRole.Mid)
-        bg.setAlpha(70)
+        from . import theme
+
+        t = theme.current()
+        r = QRectF(self.rect()).adjusted(0, 2, 0, -2)  # an M3 linear-progress-style track
+        radius = r.height() / 2
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(bg)
-        p.drawRoundedRect(r, 4, 4)
+        p.setBrush(QColor(t.secondaryContainer))
+        p.drawRoundedRect(r, radius, radius)
         if self._value > 0:
-            color = QColor("#2fb344") if self._value < 0.8 else QColor("#f59f00") if self._value < 0.95 else QColor("#e03131")
-            p.setBrush(color)
-            p.drawRoundedRect(QRectF(r.x(), r.y(), r.width() * self._value, r.height()), 4, 4)
+            color = t.primary if self._value < 0.8 else t.tertiary if self._value < 0.95 else t.error
+            p.setBrush(QColor(color))
+            p.drawRoundedRect(QRectF(r.x(), r.y(), max(r.height(), r.width() * self._value), r.height()),
+                              radius, radius)
         if self._peak > 0.02:
-            p.setBrush(self.palette().color(QPalette.ColorRole.Text))
+            p.setBrush(QColor(t.onSurfaceVariant))
             x = r.x() + r.width() * self._peak
-            p.drawRect(QRectF(min(x, r.right() - 2), r.y(), 2, r.height()))
+            p.drawRoundedRect(QRectF(min(x, r.right() - 3), r.y(), 3, r.height()), 1.5, 1.5)
         p.end()
 
 
@@ -227,3 +243,31 @@ def list_prompt_templates(data_dir: Path) -> list[str]:
     if custom.is_dir():
         names |= {p.stem for p in custom.glob("*.md") if p.stem != "merge"}
     return sorted(names)
+
+
+# ---------------------------------------------------------------- M3 building blocks
+def headline(text: str, role: str = "headline"):
+    """Page title (M3 headline-small)."""
+    from PySide6.QtWidgets import QLabel
+
+    from .theme import set_role
+
+    return set_role(QLabel(text), role)
+
+
+def card(title: str | None = None, kind: str = "low", margins: int = 16):
+    """An M3 card (filled 'low' surface, 12px corners); returns (frame, inner layout)."""
+    from PySide6.QtWidgets import QFrame, QVBoxLayout
+
+    from .theme import set_role
+
+    frame = QFrame()
+    frame.setProperty("card", kind)
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(margins, margins - 4 if title else margins, margins, margins)
+    lay.setSpacing(8)
+    if title:
+        from PySide6.QtWidgets import QLabel
+
+        lay.addWidget(set_role(QLabel(title), "title"))
+    return frame, lay
