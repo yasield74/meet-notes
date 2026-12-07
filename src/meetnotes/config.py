@@ -15,6 +15,14 @@ IS_MAC = sys.platform == "darwin"
 IS_APPLE_SILICON = IS_MAC and platform.machine() == "arm64"
 
 
+# Apps whose microphone use means "a meeting started" (matched against the app's id/path, any case).
+# Browsers are included for Teams/Meet/Zoom on the web. Discord and games are left out on purpose.
+DEFAULT_DETECT_APPS = (
+    "teams", "zoom", "webex", "slack", "facetime", "gotomeeting", "bluejeans",
+    "chrome", "msedge", "firefox", "brave", "safari", "arc", "opera", "vivaldi",
+)
+
+
 def default_data_dir() -> Path:
     env = os.environ.get("MEETNOTES_HOME")
     return Path(env) if env else Path.home() / "MeetNotes"
@@ -32,6 +40,17 @@ class Settings(BaseModel):
     # --- desktop app ---
     hotkey: str = "Ctrl+Alt+R"            # global start/stop recording shortcut ("" to disable)
     close_to_tray: bool = True            # closing the window keeps the app running in the tray
+
+    # --- meeting detection ---
+    detect_meetings: bool = True          # offer to record when a meeting app starts using the mic
+    detect_apps: list[str] = Field(default_factory=lambda: list(DEFAULT_DETECT_APPS))
+    auto_stop: bool = True                # offer to stop (with a countdown) when that call ends
+
+    # --- consent / retention ---
+    consent_reminder: bool = False        # copy a consent message to the clipboard when recording starts
+    consent_message: str = ("Heads-up: I'm recording this meeting's audio to take notes. "
+                            "Let me know if you'd rather I didn't.")
+    delete_audio_after_days: int = 0      # 0 = keep audio forever; transcripts and summaries are always kept
 
     # --- transcription ---
     whisper_backend: str = "mlx" if IS_APPLE_SILICON else "faster-whisper"
@@ -54,6 +73,7 @@ class Settings(BaseModel):
     llm_think: bool = False
     chunk_minutes: int = 20               # map-reduce chunk size for long meetings
     prompt_template: str = "general"
+    embed_model: str = "nomic-embed-text"  # for "Ask your meetings"
 
     @property
     def meetings_dir(self) -> Path:

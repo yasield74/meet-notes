@@ -1,4 +1,4 @@
-"""Settings: general, audio devices, transcription, summary, storage."""
+"""Settings: general, meetings, audio devices, transcription, summary, storage."""
 
 from __future__ import annotations
 
@@ -165,7 +165,46 @@ class SettingsDialog(QDialog):
         self.temperature.setSingleStep(0.1)
         self.temperature.setValue(s.llm_temperature)
         f.addRow("Temperature:", self.temperature)
+        self.embed_model = QComboBox(editable=True)
+        self.embed_model.addItems(sorted({s.embed_model, "nomic-embed-text", "mxbai-embed-large"}
+                                         | {m for m in models if "embed" in m}))
+        self.embed_model.setCurrentText(s.embed_model)
+        f.addRow("Ask: embedding model:", self.embed_model)
+        f.addRow("", _hint("Used to find the right passages when you ask questions. Install it once with "
+                           "<code>ollama pull nomic-embed-text</code>."))
         tabs.addTab(sm, "Summary")
+
+        # ---- meetings: detection, consent
+        mt = QWidget()
+        f = QFormLayout(mt)
+        self.detect = QCheckBox("Offer to record when a meeting app starts using the microphone")
+        self.detect.setChecked(s.detect_meetings)
+        f.addRow(self.detect)
+        self.detect_apps = QLineEdit(", ".join(s.detect_apps))
+        f.addRow("Meeting apps:", self.detect_apps)
+        f.addRow("", _hint("Parts of app names, separated by commas. Browsers are included for meetings on the "
+                           "web. Games and Discord are left out so they don't trigger it."
+                           + (" On a Mac, a prompt appears when the microphone is in use while one of these "
+                              "apps is open." if IS_MAC else "")))
+        self.auto_stop = QCheckBox("When that call ends, stop recording (after a 30-second countdown)")
+        self.auto_stop.setChecked(s.auto_stop)
+        f.addRow(self.auto_stop)
+        if IS_MAC:
+            f.addRow("", _hint("On a Mac the end of a call can't be detected yet: stop recording yourself."))
+        self.detect_apps.setEnabled(s.detect_meetings)
+        self.auto_stop.setEnabled(s.detect_meetings)
+        self.detect.toggled.connect(self.detect_apps.setEnabled)
+        self.detect.toggled.connect(self.auto_stop.setEnabled)
+        f.addRow(QLabel(""))
+        self.consent = QCheckBox("When recording starts, copy a consent message to paste into the meeting chat")
+        self.consent.setChecked(s.consent_reminder)
+        f.addRow(self.consent)
+        self.consent_message = QPlainTextEdit(s.consent_message)
+        self.consent_message.setMaximumHeight(70)
+        f.addRow("Message:", self.consent_message)
+        f.addRow("", _hint("Recording laws differ by country and state; many require everyone's consent. "
+                           "The tray menu can also copy this message at any time."))
+        tabs.insertTab(1, mt, "Meetings")
 
         # ---- storage
         st = QWidget()
@@ -179,6 +218,14 @@ class SettingsDialog(QDialog):
         row.addWidget(open_btn)
         f.addRow("Data folder:", row)
         f.addRow("", _hint("To move it, set the MEETNOTES_HOME environment variable and move the folder."))
+        self.audio_days = QSpinBox()
+        self.audio_days.setRange(0, 3650)
+        self.audio_days.setSpecialValueText("Never")
+        self.audio_days.setSuffix(" days")
+        self.audio_days.setValue(s.delete_audio_after_days)
+        f.addRow("Delete audio after:", self.audio_days)
+        f.addRow("", _hint("Audio takes about 230 MB per hour of meeting. Transcripts, summaries and notes are "
+                           "always kept; only meetings that finished processing lose their audio."))
         reindex = QPushButton("Rebuild index from folders")
         reindex.clicked.connect(self._reindex)
         f.addRow("", reindex)
@@ -215,6 +262,13 @@ class SettingsDialog(QDialog):
         s.prompt_template = self.template.currentText() or "general"
         s.llm_max_ctx = self.max_ctx.value()
         s.llm_temperature = round(self.temperature.value(), 2)
+        s.embed_model = self.embed_model.currentText().strip() or s.embed_model
+        s.detect_meetings = self.detect.isChecked()
+        s.detect_apps = [a.strip() for a in self.detect_apps.text().split(",") if a.strip()]
+        s.auto_stop = self.auto_stop.isChecked()
+        s.consent_reminder = self.consent.isChecked()
+        s.consent_message = self.consent_message.toPlainText().strip() or s.consent_message
+        s.delete_audio_after_days = self.audio_days.value()
         s.save()
         super().accept()
 

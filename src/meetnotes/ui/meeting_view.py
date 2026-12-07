@@ -52,7 +52,7 @@ from .common import (
     parse_ts,
     speaker_color,
 )
-from .player import AudioPlayer
+from .player import AudioPlayer, meeting_tracks
 
 _TS_CODE = re.compile(r"`\[(\d{1,2}:\d\d:\d\d)\]`")
 
@@ -60,6 +60,7 @@ _TS_CODE = re.compile(r"`\[(\d{1,2}:\d\d:\d\d)\]`")
 class MeetingView(QWidget):
     meeting_changed = Signal(str)   # title/notes/speakers/tasks edited
     deleted = Signal(str)
+    ask_requested = Signal(str)
 
     def __init__(self, svc: Services, parent: QWidget | None = None):
         super().__init__(parent)
@@ -84,12 +85,16 @@ class MeetingView(QWidget):
         self.info.setStyleSheet(f"color: {muted_color()};")
         self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
+        self.ask_btn = QToolButton(text="Ask")
+        self.ask_btn.setToolTip("Ask a question about this meeting")
+        self.ask_btn.clicked.connect(lambda: self.mid and self.ask_requested.emit(self.mid))
+        self.copy_btn = QToolButton(text="Share ▾")
+        self.copy_btn.setToolTip("Copy, email or export this meeting")
+        self.copy_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.copy_btn.setMenu(self._build_share_menu())
         self.process_btn = QToolButton(text="Process ▾")
         self.process_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.process_btn.setMenu(self._build_process_menu())
-        self.copy_btn = QToolButton(text="Copy summary")
-        self.copy_btn.setToolTip("Copy the summary as Markdown (paste into Teams, Outlook, OneNote…)")
-        self.copy_btn.clicked.connect(self._copy_summary)
         self.folder_btn = QToolButton(text="Open folder")
         self.folder_btn.clicked.connect(lambda: self.mid and open_path(self.svc.repo.folder(self.mid)))
         self.delete_btn = QToolButton(text="Delete")
@@ -101,7 +106,7 @@ class MeetingView(QWidget):
         titles.addWidget(self.title_edit)
         titles.addWidget(self.info)
         head.addLayout(titles, 1)
-        for b in (self.process_btn, self.copy_btn, self.folder_btn, self.delete_btn):
+        for b in (self.ask_btn, self.copy_btn, self.process_btn, self.folder_btn, self.delete_btn):
             head.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
 
         # ---- status banner (processing / failed / not processed yet)
@@ -266,6 +271,11 @@ class MeetingView(QWidget):
         busy = m["status"] in BUSY
         self.delete_btn.setEnabled(m["status"] != "recording")
         self.process_btn.setEnabled(not busy)
+        has_audio = bool(meeting_tracks(folder))
+        for a in self._needs_audio:
+            a.setEnabled(has_audio)
+            a.setToolTip("" if has_audio else "The audio was deleted (Settings → Storage)")
+        self.ask_btn.setEnabled(m["status"] not in ("recording",) and self.svc.repo.transcript_count(self.mid) > 0)
 
     def _fill_info(self, m: dict) -> None:
         bits = [fmt_date(m.get("started_at"), with_year=True), fmt_duration(m.get("duration_sec")),
@@ -419,8 +429,11 @@ class MeetingView(QWidget):
     # ================================================================== actions
     def _build_process_menu(self) -> QMenu:
         menu = QMenu(self)
-        menu.addAction("Transcribe and summarize again", lambda: self._reprocess())
-        menu.addAction("Transcribe again with a known number of speakers…", self._reprocess_with_count)
+        menu.setToolTipsVisible(True)
+        self._needs_audio = [
+            menu.addAction("Transcribe and summarize again", lambda: self._reprocess()),
+            menu.addAction("Transcribe again with a known number of speakers…", self._reprocess_with_count),
+        ]
         menu.addSeparator()
         menu.addAction("Summarize again", lambda: self._submit("summarize"))
         self._model_menu = menu.addMenu("Summarize with model")
@@ -466,13 +479,86 @@ class MeetingView(QWidget):
         self.refresh()
         self.meeting_changed.emit(self.mid)
 
+    # ------------------------------------------------------------------ share / export
+    def _build_share_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction("Copy summary (Markdown)", self._copy_summary)
+        menu.addAction("Copy follow-up email", self._copy_email)
+        menu.addAction("Email follow-up…", self._mail_email)
+        menu.addSeparator()
+        menu.addAction("Export as Word document…", lambda: self._export("docx"))
+        menu.addAction("Export as Markdown…", lambda: self._export("md"))
+        return menu
+
+    def _flash(self, text: str) -> None:
+        self.copy_btn.setText(text)
+        QTimer.singleShot(1500, lambda: self.copy_btn.setText("Share ▾"))
+
+    def _doc(self):
+        from ..export import load_doc
+
+        self._notes_saver.flush()  # include notes typed a moment ago
+        return load_doc(self.svc.repo, self.mid)
+
+    def _email(self):
+        from ..export import followup_email
+
+        me = self.svc.settings.my_name
+        return followup_email(self._doc(), "" if me == "You" else me)
+
     def _copy_summary(self) -> None:
-        folder = self.svc.repo.folder(self.mid)
-        p = folder / "summary.md"
-        if p.exists():
-            QApplication.clipboard().setText(p.read_text(encoding="utf-8"))
-            self.copy_btn.setText("Copied ✓")
-            QTimer.singleShot(1500, lambda: self.copy_btn.setText("Copy summary"))
+        from ..export import to_markdown as export_markdown
+
+        if not self.mid:
+            return
+        QApplication.clipboard().setText(export_markdown(self._doc(), transcript=False))
+        self._flash("Copied ✓")
+
+    def _copy_email(self) -> None:
+        from PySide6.QtCore import QMimeData
+
+        if not self.mid:
+            return
+        mail = self._email()
+        data = QMimeData()
+        data.setText(f"Subject: {mail.subject}\n\n{mail.text}")
+        data.setHtml(mail.html)  # pastes formatted into Outlook / Gmail
+        QApplication.clipboard().setMimeData(data)
+        self._flash("Copied ✓")
+
+    def _mail_email(self) -> None:
+        from PySide6.QtGui import QDesktopServices
+
+        if self.mid:
+            QDesktopServices.openUrl(QUrl(self._email().mailto(), QUrl.ParsingMode.TolerantMode))
+
+    def _export(self, fmt: str) -> None:
+        from pathlib import Path
+
+        from PySide6.QtWidgets import QFileDialog
+
+        from ..export import safe_filename, to_docx
+        from ..export import to_markdown as export_markdown
+
+        if not self.mid:
+            return
+        doc = self._doc()
+        start = next((p for p in (Path.home() / "Documents", Path.home()) if p.is_dir()))
+        filt = "Word document (*.docx)" if fmt == "docx" else "Markdown (*.md)"
+        path, _ = QFileDialog.getSaveFileName(self, "Export meeting", str(start / f"{safe_filename(doc.title)}.{fmt}"),
+                                              filt)
+        if not path:
+            return
+        try:
+            if fmt == "docx":
+                to_docx(doc, Path(path))
+            else:
+                Path(path).write_text(export_markdown(doc), encoding="utf-8")
+        except OSError as e:
+            QMessageBox.warning(self, "Export", f"Could not save the file:\n{e}")
+            return
+        self._flash("Saved ✓")
+        open_path(Path(path))
 
     def _delete(self) -> None:
         if not self.mid:

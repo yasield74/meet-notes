@@ -31,6 +31,7 @@ python -m pip install --user uv
 uv sync --native-tls            # --native-tls is needed if antivirus/proxy intercepts HTTPS
 winget install Ollama.Ollama
 ollama pull qwen3:14b
+ollama pull nomic-embed-text    # small model for "Ask your meetings"
 uv run meetnotes doctor         # checks GPU, Ollama, speaker ID, audio devices
 ```
 
@@ -45,6 +46,7 @@ uv sync
 sh scripts/build_mac_helper.sh                  # builds src/meetnotes/bin/mac_audiotap
 brew install ollama && brew services start ollama   # or download the app from ollama.com
 ollama pull qwen3:8b                           # qwen3:14b if you have 32 GB or more
+ollama pull nomic-embed-text                   # for "Ask your meetings"
 uv run meetnotes doctor
 ```
 
@@ -111,10 +113,27 @@ uv run meetnotes app            # or run .venv\Scripts\meetnotes-app.exe
   - **Speakers:** ▶ plays a sample of each voice so you can name them.
   - **Notes.**
   - **Process ▾:** run it again, or re-summarize with another model or template.
+  - **Share ▾:** copy the summary, copy a ready-to-send **follow-up email** (pastes formatted into
+    Outlook or Gmail, open action items only), open it in your mail app, or export to **Word** or **Markdown**.
+  - **Ask…:** questions about just this meeting.
 - **Tasks:** open action items from every meeting, yours first.
 - **Search:** everything that was said, in every meeting.
+- **Ask:** questions in plain English across all your meetings ("What did we decide about the launch
+  date?", "What does Sarah owe me?"). The answer comes from your local LLM, using only your transcripts and
+  summaries, with numbered sources; click one to hear that moment. Follow-up questions work.
 - **Queue:** processing jobs, with errors for failed ones.
 - **Import:** drag audio or video files onto the window, or use **Import…**.
+
+**Meeting detection.** When Teams, Zoom, Webex, Slack or a browser starts using your microphone, a small
+prompt offers to record (you can type a title). "Not now" stays quiet until that call ends. When the call
+ends during a recording, a 30-second countdown stops it, unless you click **Keep recording**. Configure or
+turn it off in Settings → Meetings. On Windows this reads which app uses the mic (no extra permissions).
+On a Mac it notices the mic being in use while a meeting app is open; ending a call isn't detected there.
+
+**Consent and storage.** Settings → Meetings can copy a consent message ("I'm recording this meeting to take
+notes…") to the clipboard each time recording starts, for pasting into the meeting chat; the tray menu
+copies it too. Settings → Storage can delete audio after N days (about 230 MB per hour of meeting);
+transcripts, summaries and notes are kept, and only fully processed meetings lose their audio.
 
 Closing the window keeps MeetNotes running in the tray, so recording and processing continue. Use
 **Quit** in the tray menu to exit. Only one copy runs at a time; opening it again shows the existing window.
@@ -147,6 +166,19 @@ uv run meetnotes rename-speaker last "Speaker 2" "Sarah"   # updates transcript,
 uv run meetnotes title last "Q1 budget review"
 uv run meetnotes delete <meeting>              # removes its audio too
 ```
+
+### Ask, export and housekeeping
+
+```powershell
+uv run meetnotes ask "What did we decide about dark mode?"      # with numbered sources
+uv run meetnotes ask "Open questions?" --meeting last          # one meeting (or --days 7)
+uv run meetnotes export last -f docx                           # Word file in Downloads (-o to choose)
+uv run meetnotes export last -f md --no-transcript             # Markdown, summary only
+uv run meetnotes export last -f email                          # print a follow-up email
+uv run meetnotes purge-audio --days 30 --dry-run               # see what deleting old audio would free
+```
+
+Ask indexes meetings the first time you use it, and again after a meeting changes (about a second per meeting).
 
 ### Processing queue
 

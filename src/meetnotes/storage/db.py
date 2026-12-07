@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meetings (
@@ -92,6 +92,24 @@ CREATE TABLE IF NOT EXISTS jobs (
     heartbeat_at TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, id);
+
+-- "Ask your meetings": transcript passages and summaries with their embeddings
+CREATE TABLE IF NOT EXISTS chunks (
+    id         INTEGER PRIMARY KEY,
+    meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,                -- transcript|summary
+    start      REAL,
+    end        REAL,
+    text       TEXT NOT NULL,
+    embedding  BLOB NOT NULL                 -- float32, L2-normalized
+);
+CREATE INDEX IF NOT EXISTS chunks_meeting ON chunks(meeting_id);
+
+CREATE TABLE IF NOT EXISTS chunk_index (
+    meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+    signature  TEXT NOT NULL,                -- changes when transcript, summary or speaker names change
+    model      TEXT NOT NULL
+);
 """
 
 

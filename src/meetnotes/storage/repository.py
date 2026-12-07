@@ -274,6 +274,10 @@ class Repository:
             con.executemany("INSERT INTO speakers (meeting_id, label, name) VALUES (?,?,?)",
                             [(meeting_id, k, v) for k, v in load_names(folder).items()])
 
+    def transcript_count(self, meeting_id: str) -> int:
+        with self.db.connect() as con:
+            return con.execute("SELECT COUNT(*) FROM utterances WHERE meeting_id=?", (meeting_id,)).fetchone()[0]
+
     def transcript(self, meeting_id: str) -> list[Utterance]:
         with self.db.connect() as con:
             rows = con.execute("SELECT start, end, speaker, text FROM utterances WHERE meeting_id=? ORDER BY idx",

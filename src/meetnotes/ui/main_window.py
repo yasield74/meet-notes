@@ -1,4 +1,5 @@
-"""Main window: sidebar navigation, pages, tray icon, global hotkey, drag-and-drop import."""
+"""Main window: sidebar navigation, pages, tray icon, global hotkey, drag-and-drop import,
+meeting detection and audio retention."""
 
 from __future__ import annotations
 
@@ -23,11 +24,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..detect.meeting_watcher import MeetingWatcher, MicUser, default_probe
 from ..pipeline.process import AUDIO_EXTS, import_file
 from ..pipeline.queue import Job
 from ..services import Services
+from .ask_page import AskPage
 from .common import app_icon
 from .hotkey import GlobalHotkey
+from .meeting_prompt import RecordPrompt, StopPrompt
 from .meetings_page import MeetingsPage
 from .queue_page import QueuePage
 from .record_page import RecordPage
@@ -35,7 +39,8 @@ from .search_page import SearchPage
 from .settings_dialog import SettingsDialog
 from .tasks_page import TasksPage
 
-RECORD, MEETINGS, TASKS, SEARCH, QUEUE = range(5)
+RECORD, MEETINGS, TASKS, SEARCH, ASK, QUEUE = range(6)
+WATCH_INTERVAL_MS = 3000
 
 
 class _JobBridge(QObject):
@@ -61,9 +66,11 @@ class MainWindow(QMainWindow):
         self.meetings_page = MeetingsPage(svc)
         self.tasks_page = TasksPage(svc)
         self.search_page = SearchPage(svc)
+        self.ask_page = AskPage(svc)
         self.queue_page = QueuePage(svc)
         self.stack = QStackedWidget()
-        for p in (self.record_page, self.meetings_page, self.tasks_page, self.search_page, self.queue_page):
+        for p in (self.record_page, self.meetings_page, self.tasks_page, self.search_page, self.ask_page,
+                  self.queue_page):
             self.stack.addWidget(p)
 
         # ---- sidebar
@@ -75,7 +82,7 @@ class MainWindow(QMainWindow):
                                "QListWidget::item { padding: 9px 10px; border-radius: 6px; }"
                                "QListWidget::item:selected { background: palette(highlight);"
                                " color: palette(highlighted-text); }")
-        for text in ("●  Record", "Meetings", "Tasks", "Search", "Queue"):
+        for text in ("●  Record", "Meetings", "Tasks", "Search", "Ask", "Queue"):
             self.nav.addItem(QListWidgetItem(text))
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
         settings_btn = QPushButton("Settings")
@@ -113,8 +120,10 @@ class MainWindow(QMainWindow):
         self.record_page.recording_started.connect(lambda _mid: self.meetings_page.reload())
         self.record_page.recording_finished.connect(self._recording_finished)
         self.meetings_page.import_requested.connect(self.import_files)
-        for page in (self.tasks_page, self.search_page, self.queue_page):
+        for page in (self.tasks_page, self.search_page, self.ask_page, self.queue_page):
             page.open_meeting.connect(self.open_meeting)
+        self.meetings_page.view.ask_requested.connect(self.ask_about)
+        self.record_page.recording_started.connect(self._consent_reminder)
         self.tasks_page.changed.connect(self.meetings_page.reload)
 
         self._bridge = _JobBridge(self)
@@ -126,7 +135,8 @@ class MainWindow(QMainWindow):
         self.hotkey.activated.connect(self.toggle_recording)
         self._apply_hotkey()
 
-        shortcuts = {"Ctrl+1": RECORD, "Ctrl+2": MEETINGS, "Ctrl+3": TASKS, "Ctrl+4": SEARCH, "Ctrl+5": QUEUE}
+        shortcuts = {"Ctrl+1": RECORD, "Ctrl+2": MEETINGS, "Ctrl+3": TASKS, "Ctrl+4": SEARCH, "Ctrl+5": ASK,
+                     "Ctrl+6": QUEUE}
         for keys, page in shortcuts.items():
             QShortcut(QKeySequence(keys), self, lambda p=page: self.nav.setCurrentRow(p))
         QShortcut(QKeySequence("Ctrl+Shift+F"), self, self.show_search)
@@ -135,7 +145,27 @@ class MainWindow(QMainWindow):
         self.nav.setCurrentRow(MEETINGS if has_meetings else RECORD)
         self._update_job_status()
 
+        # ---- meeting detection
+        self._record_prompt: RecordPrompt | None = None
+        self._stop_prompt: StopPrompt | None = None
+        self._snoozed: set[str] = set()      # apps whose current call was answered "Not now"
+        self._call_app: str | None = None    # the call the current recording belongs to
+        self.watcher = MeetingWatcher(default_probe(svc.settings.detect_apps))
+        self._watch_timer = QTimer(self, interval=WATCH_INTERVAL_MS)
+        self._watch_timer.timeout.connect(self._watch)
+        self._apply_detection()
+
+        # ---- audio retention: shortly after start, then hourly
+        self._retention_timer = QTimer(self, interval=3600 * 1000)
+        self._retention_timer.timeout.connect(self._purge_audio)
+        self._retention_timer.start()
+        QTimer.singleShot(15000, self._purge_audio)
+
     # ================================================================== navigation
+    def ask_about(self, mid: str) -> None:
+        self.nav.setCurrentRow(ASK)
+        self.ask_page.ask_about(mid)
+
     def open_meeting(self, mid: str, at: float | None = None) -> None:
         self.nav.setCurrentRow(MEETINGS)
         self.meetings_page.select(mid, at)
@@ -169,6 +199,9 @@ class MainWindow(QMainWindow):
         self.nav.item(RECORD).setForeground(Qt.GlobalColor.red if on else self.nav.palette().text().color())
 
     def _recording_finished(self, mid: str) -> None:
+        self._call_app = None
+        if self._stop_prompt is not None:
+            self._stop_prompt.dismiss()
         self.meetings_page.reload()
         if not self.isVisible() or self.isMinimized():
             self._notify_mid = mid
@@ -246,7 +279,9 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self.svc, self)
         if dlg.exec():
             self._apply_hotkey()
+            self._apply_detection()
             self.meetings_page.reload()
+            QTimer.singleShot(0, self._purge_audio)
         self.record_page.devices.reload()
         self.record_page.process_check.setChecked(self.svc.settings.process_after_recording)
         if was_monitoring and not self.record_page.is_recording:
@@ -275,6 +310,7 @@ class MainWindow(QMainWindow):
         self.record_action = QAction("Start recording", self, triggered=self.toggle_recording)
         menu.addAction(self.record_action)
         menu.addAction("Open MeetNotes", self.bring_to_front)
+        menu.addAction("Copy consent message", self._copy_consent)
         menu.addSeparator()
         menu.addAction("Quit", self.quit_app)
         self._tray_menu = menu
@@ -297,6 +333,101 @@ class MainWindow(QMainWindow):
         self.bring_to_front()
         if self._notify_mid:
             self.open_meeting(self._notify_mid)
+
+    # ================================================================== meeting detection
+    def _apply_detection(self) -> None:
+        s = self.svc.settings
+        self.watcher.probe = default_probe(s.detect_apps)
+        self.watcher.reset()
+        if s.detect_meetings:
+            self._watch_timer.start()
+        else:
+            self._watch_timer.stop()
+
+    def _own_mic_busy(self) -> bool:
+        """macOS can't tell whose mic use it sees, so don't watch while MeetNotes itself uses the mic."""
+        import sys
+
+        return sys.platform == "darwin" and (self.record_page.is_recording or self.record_page.isVisible())
+
+    def _watch(self) -> None:
+        if self._own_mic_busy():
+            self.watcher.reset()
+            return
+        started, ended = self.watcher.poll()
+        for u in ended:
+            self._call_ended(u)
+        for u in started:
+            self._call_started(u)
+
+    def _call_started(self, u: MicUser) -> None:
+        if self._stop_prompt is not None and self._call_app == u.key:
+            self._stop_prompt.dismiss()  # the app picked the mic up again (e.g. switched devices)
+            return
+        if self.record_page.is_recording:
+            self._call_app = self._call_app or u.key
+            return
+        if u.key in self._snoozed or self._record_prompt is not None:
+            return
+        prompt = RecordPrompt(u.name)
+        prompt.record.connect(lambda title, key=u.key: self._record_from_prompt(key, title))
+        prompt.dismissed.connect(lambda key=u.key: self._snoozed.add(key))
+        prompt.destroyed.connect(lambda: setattr(self, "_record_prompt", None))
+        self._record_prompt = prompt
+        prompt.popup()
+
+    def _record_from_prompt(self, key: str, title: str) -> None:
+        if self.record_page.is_recording:
+            return
+        self.record_page.title_edit.setText(title)
+        self.toggle_recording()
+        if self.record_page.is_recording:
+            self._call_app = key
+
+    def _call_ended(self, u: MicUser) -> None:
+        self._snoozed.discard(u.key)
+        if self._record_prompt is not None and not self.record_page.is_recording:
+            self._record_prompt.dismiss()
+        if not (self.record_page.is_recording and self._call_app == u.key and self.svc.settings.auto_stop):
+            return
+        if self._stop_prompt is not None:
+            return
+        prompt = StopPrompt(u.name)
+        prompt.stop.connect(lambda: self.record_page.is_recording and self.record_page.stop())
+        prompt.keep.connect(lambda: setattr(self, "_call_app", None))
+        prompt.destroyed.connect(lambda: setattr(self, "_stop_prompt", None))
+        self._stop_prompt = prompt
+        prompt.popup()
+
+    # ================================================================== consent / retention
+    def _copy_consent(self) -> None:
+        QApplication.clipboard().setText(self.svc.settings.consent_message)
+        self.statusBar().showMessage("Consent message copied: paste it into the meeting chat.", 8000)
+
+    def _consent_reminder(self, _mid: str) -> None:
+        if not self._call_app and self.watcher.active:
+            self._call_app = next(iter(self.watcher.active))  # started by hand while a call is running
+        if self.svc.settings.consent_reminder:
+            QApplication.clipboard().setText(self.svc.settings.consent_message)
+            self._tray_message("Recording", "Consent message copied: paste it into the meeting chat (Ctrl+V).")
+            self.statusBar().showMessage("Consent message copied: paste it into the meeting chat.", 10000)
+
+    def _purge_audio(self) -> None:
+        days = self.svc.settings.delete_audio_after_days
+        if days <= 0:
+            return
+        from ..retention import purge_old_audio
+
+        try:
+            freed = purge_old_audio(self.svc.repo, days)
+        except Exception as e:  # never let housekeeping crash the app
+            self.statusBar().showMessage(f"Could not delete old audio: {e}", 10000)
+            return
+        if freed:
+            self.meetings_page.reload()
+            self.statusBar().showMessage(
+                f"Deleted the audio of {len(freed)} meeting(s) older than {days} days "
+                f"({sum(b for _, b in freed) / 1e6:.0f} MB). Transcripts and summaries are kept.", 10000)
 
     # ================================================================== closing
     def closeEvent(self, e) -> None:
@@ -323,6 +454,10 @@ class MainWindow(QMainWindow):
                 return
             self.record_page.stop()
         self._quitting = True
+        self._watch_timer.stop()
+        for p in (self._record_prompt, self._stop_prompt):
+            if p is not None:
+                p.dismiss()
         self.hotkey.clear()
         self.meetings_page.view._notes_saver.flush()
         self.meetings_page.view.player.unload()

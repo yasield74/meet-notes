@@ -1,0 +1,3 @@
+# keep Unix line endings for files run on macOS
+*.sh text eol=lf
+*.swift text eol=lf

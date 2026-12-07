@@ -65,6 +65,10 @@ def run_checks(settings: Settings, console: Console | None = None) -> bool:
             rows.append(("Ollama", OK, f"{settings.llm_model} available"))
         else:
             rows.append(("Ollama", FAIL, f"model {settings.llm_model} missing: run `ollama pull {settings.llm_model}`"))
+        if any(n.split(":")[0] == settings.embed_model.split(":")[0] for n in names):
+            rows.append(("Ask", OK, f"{settings.embed_model} available"))
+        else:
+            rows.append(("Ask", WARN, f"to ask questions about meetings: `ollama pull {settings.embed_model}`"))
     except Exception as e:
         rows.append(("Ollama", FAIL, f"not reachable at {settings.ollama_host} ({e.__class__.__name__}); start Ollama"))
 

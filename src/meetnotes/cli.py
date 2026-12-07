@@ -426,5 +426,88 @@ def reindex() -> None:
     console.print(f"Indexed {r['indexed']} meeting(s); removed {r['removed']} missing.")
 
 
+@app.command()
+def ask(
+    question: str = typer.Argument(..., help="e.g. \"What did we decide about the Q3 budget?\""),
+    meeting: Optional[str] = typer.Option(None, "--meeting", "-m", help="Only this meeting (id, number or 'last')"),
+    days: Optional[int] = typer.Option(None, "--days", help="Only meetings from the last N days"),
+) -> None:
+    """Ask a question about your meetings (answered locally, with sources)."""
+    from .llm.ask import Answer, AskEngine, EmbeddingUnavailable
+    from .llm.summarizer import fmt_ts
+
+    svc = _services()
+    mid = _resolve(svc, meeting) if meeting else None
+    engine = AskEngine(svc.settings, svc.repo)
+    answer = None
+    try:
+        with console.status("Searching…") as st:
+            stream = engine.ask(question, meeting_id=mid, days=days, status=lambda m: st.update(m))
+            answer = next(stream)
+            first = next(stream, "")
+        console.print(first, end="")
+        for piece in stream:
+            console.print(piece, end="")
+        console.print()
+    except EmbeddingUnavailable as e:
+        console.print(f"[red]{e}[/]")
+        raise typer.Exit(1)
+    assert isinstance(answer, Answer)
+    if answer.sources:
+        console.print("\n[dim]Sources:[/]")
+        for n, p in enumerate(answer.sources, 1):
+            at = f" at {fmt_ts(p.start)}" if p.start is not None else " (summary)"
+            console.print(f"[dim]  [{n}] {p.title}, {(p.started_at or '')[:10]}{at}[/]")
+
+
+@app.command()
+def export(
+    meeting: str = typer.Argument("last"),
+    fmt: str = typer.Option("md", "--format", "-f", help="md, docx or email"),
+    output: Optional[Path] = typer.Option(None, "--output", "-o", help="File to write (default: Downloads/Desktop)"),
+    no_transcript: bool = typer.Option(False, "--no-transcript", help="Summary and notes only"),
+) -> None:
+    """Export a meeting as Markdown, Word, or a follow-up email (printed)."""
+    from .export import followup_email, load_doc, safe_filename, to_docx, to_markdown
+
+    svc = _services()
+    doc = load_doc(svc.repo, _resolve(svc, meeting))
+    if fmt == "email":
+        sender = "" if svc.settings.my_name == "You" else svc.settings.my_name
+        mail = followup_email(doc, sender)
+        console.print(f"[bold]Subject:[/] {mail.subject}\n")
+        console.print(mail.text, markup=False, highlight=False)
+        return
+    if fmt not in ("md", "docx"):
+        raise typer.BadParameter("format must be md, docx or email")
+    if output is None:
+        folder = next((p for p in (Path.home() / "Downloads", Path.home() / "Desktop") if p.is_dir()), Path.cwd())
+        output = folder / f"{safe_filename(doc.title)}.{fmt}"
+    if fmt == "md":
+        output.write_text(to_markdown(doc, transcript=not no_transcript), encoding="utf-8")
+    else:
+        to_docx(doc, output, transcript=not no_transcript)
+    console.print(f"Saved [bold]{output}[/]")
+
+
+@app.command("purge-audio")
+def purge_audio(
+    days: Optional[int] = typer.Option(None, help="Older than N days (default: the delete_audio_after_days setting)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only show what would be deleted"),
+) -> None:
+    """Delete the audio of processed meetings older than N days (transcripts and summaries are kept)."""
+    from .retention import purge_old_audio
+
+    svc = _services()
+    days = days if days is not None else svc.settings.delete_audio_after_days
+    if days <= 0:
+        console.print("Set a number of days: --days 30, or `meetnotes set delete_audio_after_days 30`.")
+        raise typer.Exit(1)
+    freed = purge_old_audio(svc.repo, days, dry_run=dry_run)
+    total = sum(b for _, b in freed) / 1e6
+    verb = "Would free" if dry_run else "Freed"
+    console.print(f"{verb} {total:.0f} MB from {len(freed)} meeting(s) older than {days} days.")
+
+
 if __name__ == "__main__":
     app()
