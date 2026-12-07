@@ -82,6 +82,14 @@ def _show(svc, mid: str, transcript: bool = False) -> None:
 
 
 # ---------------------------------------------------------------- setup
+@app.command("app")
+def app_() -> None:
+    """Open the desktop app."""
+    from .ui.app import main
+
+    raise typer.Exit(main())
+
+
 @app.command()
 def doctor() -> None:
     """Check GPU, models, Ollama, speaker-ID access and audio devices."""

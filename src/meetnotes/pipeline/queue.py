@@ -148,6 +148,15 @@ class JobQueue:
         if self._thread:
             self._thread.join(timeout)
 
+    def requeue_own(self) -> int:
+        """Put this worker's running job back in the queue (app quitting mid-job), so it
+        restarts right away next time instead of waiting for its heartbeat to go stale."""
+        with self.db.connect() as con:
+            return con.execute(
+                "UPDATE jobs SET status='queued', message='Waiting (interrupted)', progress=0 "
+                "WHERE status='running' AND worker=?", (self.worker_id,),
+            ).rowcount
+
     def run_pending(self) -> int:
         """Process jobs in the calling thread until the queue is empty (CLI). Returns jobs run."""
         n = 0

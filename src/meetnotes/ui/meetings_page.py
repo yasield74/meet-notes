@@ -1,0 +1,182 @@
+"""Library: searchable meeting list on the left, the selected meeting on the right."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+    QSplitter,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..pipeline.process import AUDIO_EXTS
+from ..pipeline.queue import Job
+from ..services import Services
+from .common import BUSY, STATUS_TEXT, Debouncer, dot_icon, fmt_date, fmt_duration, muted_color, open_path
+from .meeting_view import MeetingView
+
+STATUS_COLORS = {"recording": "#e03131", "error": "#e03131", "ready": "#2fb344", "queued": "#868e96",
+                 "transcribing": "#f59f00", "summarizing": "#f59f00", "recorded": "#4dabf7",
+                 "transcribed": "#4dabf7"}
+FILE_FILTER = "Audio or video (" + " ".join(f"*{e}" for e in sorted(AUDIO_EXTS)) + ")"
+
+
+class MeetingsPage(QWidget):
+    import_requested = Signal(list)  # list[Path]
+
+    def __init__(self, svc: Services, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.svc = svc
+
+        self.search = QLineEdit(placeholderText="Search titles, summaries and transcripts…")
+        self.search.setClearButtonEnabled(True)
+        self._search_debounce = Debouncer(250, self.reload, self)
+        self.search.textChanged.connect(self._search_debounce.trigger)
+        self.import_btn = QPushButton("Import…")
+        self.import_btn.setToolTip("Process an existing recording (mp4, m4a, mp3, wav…). You can also drop "
+                                   "files onto the window.")
+        self.import_btn.clicked.connect(self._pick_files)
+
+        self.list = QTreeWidget()
+        self.list.setHeaderLabels(["Meeting", "Date", "Length", "Tasks"])
+        self.list.setRootIsDecorated(False)
+        self.list.setUniformRowHeights(True)
+        self.list.setAlternatingRowColors(True)
+        h = self.list.header()
+        h.setStretchLastSection(False)
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for c in (1, 2, 3):
+            h.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        self.list.currentItemChanged.connect(self._selected)
+        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._context_menu)
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        top = QHBoxLayout()
+        top.addWidget(self.search, 1)
+        top.addWidget(self.import_btn)
+        ll.addLayout(top)
+        ll.addWidget(self.list)
+
+        self.view = MeetingView(svc)
+        self.view.meeting_changed.connect(lambda _mid: self.reload())
+        self.view.deleted.connect(lambda _mid: self.reload())
+
+        split = QSplitter()
+        split.addWidget(left)
+        split.addWidget(self.view)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([420, 900])
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(split)
+
+        self._refresh_debounce = Debouncer(300, self._refresh_after_job, self)
+        self._job_meetings: set[str] = set()
+        self._last_job_state: dict[int, tuple] = {}
+        self.reload()
+
+    # ------------------------------------------------------------------ list
+    def reload(self) -> None:
+        current = self.current_id()
+        q = self.search.text().strip() or None
+        self.list.blockSignals(True)
+        self.list.clear()
+        muted = QColor(muted_color())
+        restore = None
+        for m in self.svc.repo.list_meetings(query=q):
+            status = m["status"] or ""
+            it = QTreeWidgetItem([m["title"] or m["id"], fmt_date(m["started_at"]),
+                                  fmt_duration(m["duration_sec"]), str(m["open_tasks"] or "")])
+            it.setData(0, Qt.ItemDataRole.UserRole, m["id"])
+            it.setIcon(0, dot_icon(STATUS_COLORS.get(status, "#868e96")))
+            tip = STATUS_TEXT.get(status, status)
+            if m.get("tldr"):
+                tip += "\n\n" + m["tldr"]
+            it.setToolTip(0, tip)
+            it.setToolTip(3, f"{m['open_tasks']} open action items" if m["open_tasks"] else "")
+            for c in (1, 2, 3):
+                it.setForeground(c, muted)
+            if status in BUSY:
+                f = it.font(0)
+                f.setItalic(True)
+                it.setFont(0, f)
+            self.list.addTopLevelItem(it)
+            if m["id"] == current:
+                restore = it
+        self.list.blockSignals(False)
+        if restore is not None:
+            self.list.setCurrentItem(restore)
+            self.view.refresh()
+        elif current is not None and q is None:
+            self.view.show_meeting(None)  # deleted
+
+    def current_id(self) -> str | None:
+        it = self.list.currentItem()
+        return it.data(0, Qt.ItemDataRole.UserRole) if it else None
+
+    def select(self, mid: str, at: float | None = None) -> None:
+        if self.search.text():
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+            self.reload()
+        for i in range(self.list.topLevelItemCount()):
+            it = self.list.topLevelItem(i)
+            if it.data(0, Qt.ItemDataRole.UserRole) == mid:
+                self.list.blockSignals(True)
+                self.list.setCurrentItem(it)
+                self.list.blockSignals(False)
+                self.list.scrollToItem(it)
+                break
+        self.view.show_meeting(mid, at)
+
+    def _selected(self, item: QTreeWidgetItem | None, _prev) -> None:
+        self.view.show_meeting(item.data(0, Qt.ItemDataRole.UserRole) if item else None)
+
+    def _context_menu(self, pos) -> None:
+        item = self.list.itemAt(pos)
+        if not item:
+            return
+        mid = item.data(0, Qt.ItemDataRole.UserRole)
+        menu = QMenu(self)
+        menu.addAction("Summarize again", lambda: self.svc.queue.submit(mid, "summarize") and self.reload())
+        menu.addAction("Transcribe and summarize again", lambda: (self.select(mid), self.view._reprocess()))
+        menu.addSeparator()
+        menu.addAction("Open folder", lambda: open_path(self.svc.repo.folder(mid)))
+        menu.addAction("Delete…", lambda: (self.select(mid), self.view._delete()))
+        menu.exec(self.list.viewport().mapToGlobal(pos))
+
+    # ------------------------------------------------------------------ jobs
+    def on_job(self, job: Job) -> None:
+        self.view.on_job(job)
+        # rebuild the list/view only when a job changes state or stage, not on every progress tick
+        key = (job.status, job.message)
+        if self._last_job_state.get(job.id) != key:
+            self._last_job_state[job.id] = key
+            self._job_meetings.add(job.meeting_id)
+            self._refresh_debounce.trigger()
+
+    def _refresh_after_job(self) -> None:
+        self._job_meetings.clear()
+        self.reload()
+
+    # ------------------------------------------------------------------ import
+    def _pick_files(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(self, "Import recordings", str(Path.home()), FILE_FILTER)
+        if files:
+            self.import_requested.emit([Path(f) for f in files])

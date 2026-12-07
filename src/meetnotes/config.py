@@ -27,6 +27,11 @@ class Settings(BaseModel):
     mic_device: str | None = None        # name substring; None = system default
     loopback_device: str | None = None   # name substring of output device; None = default output
     my_name: str = "You"
+    process_after_recording: bool = True
+
+    # --- desktop app ---
+    hotkey: str = "Ctrl+Alt+R"            # global start/stop recording shortcut ("" to disable)
+    close_to_tray: bool = True            # closing the window keeps the app running in the tray
 
     # --- transcription ---
     whisper_backend: str = "mlx" if IS_APPLE_SILICON else "faster-whisper"
@@ -71,7 +76,7 @@ def load_settings() -> Settings:
     path = data_dir / "config.json"
     if path.exists():
         data = json.loads(path.read_text(encoding="utf-8"))
-        data.setdefault("data_dir", str(data_dir))
+        data["data_dir"] = str(data_dir)  # the folder holding config.json is the data folder (moving it works)
         return Settings.model_validate(data)
     s = Settings(data_dir=data_dir)
     s.save()

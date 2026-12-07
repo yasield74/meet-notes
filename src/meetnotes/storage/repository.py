@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
@@ -251,6 +250,15 @@ class Repository:
             ).fetchall()
         return [{"label": r["speaker"], "name": names.get(r["speaker"], r["speaker"]),
                  "seconds": round(r["seconds"], 1), "turns": r["turns"]} for r in rows]
+
+    def speaker_sample(self, meeting_id: str, label: str) -> float | None:
+        """Start time of a representative clip for a speaker (their first longer turn)."""
+        with self.db.connect() as con:
+            r = con.execute(
+                "SELECT start FROM utterances WHERE meeting_id=? AND speaker=? "
+                "ORDER BY (end - start >= 3) DESC, start LIMIT 1", (meeting_id, label),
+            ).fetchone()
+        return r["start"] if r else None
 
     def rename_speaker(self, meeting_id: str, label: str, name: str) -> None:
         folder = self.folder(meeting_id)

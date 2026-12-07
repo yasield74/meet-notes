@@ -4,7 +4,7 @@ Record Teams (or any) meetings, transcribe them, identify speakers, and get a su
 decisions and action items, all **locally**: Whisper for transcription, pyannote for speaker
 identification, and an Ollama LLM for the summary. No API keys or subscriptions.
 
-Status: **phase 1, the command-line version.** The desktop UI comes in phase 3.
+Status: **desktop app and command line, Windows.** macOS support comes in phase 4.
 
 ## How it works
 
@@ -51,9 +51,37 @@ uv run meetnotes set mic_device "Arctis Nova Elite"
 
 **SteelSeries Sonar users:** Sonar splits audio into Game, Chat and Media channels. The loopback
 device must be the channel Teams plays through (Teams → Settings → Devices → Speaker).
-By default the app uses Windows' default output device.
+By default the app uses Windows' default output device. In the desktop app, choose both devices on the
+Record page or in Settings → Audio.
 
-## Usage
+## Desktop app
+
+```powershell
+uv run meetnotes app            # or run .venv\Scripts\meetnotes-app.exe
+```
+
+- **Record:** pick the meeting title, then check the devices. **Listen to** is the output Teams plays through,
+  and **Microphone** is your mic; each has a live level meter, so play something or talk to see which one is
+  active. Changes are saved for the next time. ⟳ re-scans devices after you plug in a headset. Type notes
+  while recording; **Ctrl+T** inserts the current time.
+- **Hotkey:** **Ctrl+Alt+R** starts and stops recording from any app, even with the window closed
+  (change it in Settings).
+- **Meetings:** the list on the left is searchable. For each meeting you get:
+  - **Summary:** click a timestamp to hear that moment.
+  - **Action items:** tick them off.
+  - **Transcript:** click a time to play it; it follows playback.
+  - **Speakers:** ▶ plays a sample of each voice so you can name them.
+  - **Notes.**
+  - **Process ▾:** run it again, or re-summarize with another model or template.
+- **Tasks:** open action items from every meeting, yours first.
+- **Search:** everything that was said, in every meeting.
+- **Queue:** processing jobs, with errors for failed ones.
+- **Import:** drag audio or video files onto the window, or use **Import…**.
+
+Closing the window keeps MeetNotes running in the tray, so recording and processing continue. Use
+**Quit** in the tray menu to exit. Only one copy runs at a time; opening it again shows the existing window.
+
+## Command line
 
 ```powershell
 uv run meetnotes record -t "Weekly sync"   # Ctrl+C to stop; then transcribes + summarizes
@@ -107,6 +135,9 @@ edit it, then run `meetnotes set prompt_template <name>`.
 
 - **Use headphones** when you can. Echo removal handles speaker bleed, but a clean mic is better.
 - **Consent:** tell participants the meeting is being recorded. Recording laws vary by location.
+- **Muting in Teams doesn't mute the recording.** MeetNotes records your microphone device directly, so
+  what you say while muted in Teams is still in your track. Mute the device itself (or in Sonar) for
+  private side conversations.
 - **Speed:** on an RTX 5080 the 86-second test meeting processed in about 13 s end to end (warm). Expect a few minutes for a 1-hour meeting.
 
 ## Development

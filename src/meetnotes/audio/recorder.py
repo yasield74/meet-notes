@@ -195,4 +195,43 @@ class Recorder:
             "duration_sec": round(self.elapsed, 1),
             "tracks": {k: {"file": t.path.name, "device": t.source.describe()} for k, t in self.tracks.items()},
         }
-        (self.dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        path = self.dir / "meta.json"
+        if path.exists():  # keep anything else written meanwhile (e.g. notes typed during the meeting)
+            meta = json.loads(path.read_text(encoding="utf-8")) | meta
+        path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+
+def recover_interrupted(meetings_dir: Path, idle_seconds: float = 15.0) -> list[Path]:
+    """Mark recordings left in 'recording' state by a crash as 'recorded'.
+
+    The WAV headers are refreshed every few seconds while recording, so the audio is
+    usable. A folder whose tracks were written to recently is assumed to still be
+    recording (e.g. by the CLI in another window) and is left alone.
+    """
+    fixed = []
+    if not meetings_dir.is_dir():
+        return fixed
+    now = time.time()
+    for d in meetings_dir.iterdir():
+        meta_path = d / "meta.json"
+        if not meta_path.exists():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if meta.get("status") != "recording":
+            continue
+        tracks = list(d.glob("*.wav"))
+        if any(now - t.stat().st_mtime < idle_seconds for t in tracks):
+            continue
+        duration = 0.0
+        for t in tracks:
+            try:
+                duration = max(duration, sf.info(str(t)).duration)
+            except Exception:
+                pass
+        meta.update(status="recorded", duration_sec=round(duration, 1), interrupted=True)
+        meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        fixed.append(d)
+    return fixed

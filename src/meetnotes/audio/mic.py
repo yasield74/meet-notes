@@ -12,10 +12,18 @@ def find_input_device(name_substring: str | None) -> int | None:
     if not name_substring:
         return None  # sounddevice default
     needle = name_substring.lower()
-    for idx, dev in enumerate(sd.query_devices()):
-        if dev["max_input_channels"] > 0 and needle in dev["name"].lower():
-            return idx
-    raise RuntimeError(f"No input device matching {name_substring!r}")
+    apis = sd.query_hostapis()
+    matches = [i for i, dev in enumerate(sd.query_devices())
+               if dev["max_input_channels"] > 0 and needle in dev["name"].lower()]
+    if not matches:
+        raise RuntimeError(f"No input device matching {name_substring!r}")
+    # the same mic appears once per host API on Windows; WASAPI is the one the UI lists
+    exact = [i for i in matches if sd.query_devices(i)["name"].lower() == needle]
+    for pool in (exact, matches):
+        for i in pool:
+            if apis[sd.query_devices(i)["hostapi"]]["name"] == "Windows WASAPI":
+                return i
+    return (exact or matches)[0]
 
 
 class MicSource(AudioSource):

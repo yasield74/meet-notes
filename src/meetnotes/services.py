@@ -23,5 +23,9 @@ def open_services(settings: Settings | None = None) -> Services:
     settings.meetings_dir.mkdir(parents=True, exist_ok=True)
     db = Database(settings.data_dir / "meetnotes.db")
     repo = Repository(db, settings.meetings_dir)
+    from .audio.recorder import recover_interrupted
+
+    for folder in recover_interrupted(settings.meetings_dir):
+        repo.ingest(folder)
     repo.ingest_new()  # pick up folders created outside the app (or before the database existed)
     return Services(settings, db, repo, JobQueue(settings, repo))
