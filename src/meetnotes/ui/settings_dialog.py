@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import IS_WINDOWS
+from ..config import IS_APPLE_SILICON, IS_MAC
 from ..services import Services
 from .common import list_ollama_models, list_prompt_templates, muted_color, open_path
 from .devices_widget import DeviceSelector
@@ -75,8 +75,8 @@ class SettingsDialog(QDialog):
         row.addWidget(self.hotkey, 1)
         row.addWidget(clear)
         f.addRow("Start/stop hotkey:", row)
-        f.addRow("", _hint("Works from any app, even when MeetNotes is hidden." if IS_WINDOWS else
-                           "Works while MeetNotes is focused (global hotkeys on macOS come later)."))
+        f.addRow("", _hint("Works from any app, even when MeetNotes is hidden."
+                           + (" On a Mac, Ctrl here means ⌘ (Command)." if IS_MAC else "")))
         tabs.addTab(general, "General")
 
         # ---- audio
@@ -84,9 +84,11 @@ class SettingsDialog(QDialog):
         al = QVBoxLayout(audio)
         self.devices = DeviceSelector(s)
         al.addWidget(self.devices)
-        al.addWidget(_hint("Changes are saved immediately and used for the next recording. "
-                           "<b>SteelSeries Sonar:</b> pick the channel Teams plays through, usually "
-                           "<i>Sonar - Chat</i>."))
+        al.addWidget(_hint("Changes are saved immediately and used for the next recording. " + (
+            "<b>All system audio</b> works for any meeting app. Picking one app (e.g. Microsoft Teams) keeps "
+            "notification sounds and music out of the recording. The first time, macOS asks to allow "
+            "<i>Screen &amp; System Audio Recording</i>; only audio is kept." if IS_MAC else
+            "<b>SteelSeries Sonar:</b> pick the channel Teams plays through, usually <i>Sonar - Chat</i>.")))
         al.addStretch(1)
         tabs.addTab(audio, "Audio")
 
@@ -99,10 +101,19 @@ class SettingsDialog(QDialog):
         f.addRow("Whisper model:", self.whisper_model)
         f.addRow("", _hint("large-v3-turbo is fast and accurate on a GPU. On a laptop without one, "
                            "small.en is much faster."))
+        self.whisper_backend = QComboBox()
+        self.whisper_backend.addItem("mlx-whisper (Apple Silicon GPU)", "mlx")
+        self.whisper_backend.addItem("faster-whisper", "faster-whisper")
+        self.whisper_backend.setCurrentIndex(max(0, self.whisper_backend.findData(s.whisper_backend)))
         self.whisper_device = QComboBox()
         self.whisper_device.addItems(["auto", "cuda", "cpu"])
         self.whisper_device.setCurrentText(s.whisper_device)
+        if IS_APPLE_SILICON:
+            f.addRow("Engine:", self.whisper_backend)
         f.addRow("Device:", self.whisper_device)
+        self.whisper_backend.currentIndexChanged.connect(
+            lambda: self.whisper_device.setEnabled(self.whisper_backend.currentData() != "mlx"))
+        self.whisper_device.setEnabled(self.whisper_backend.currentData() != "mlx")
         self.vocabulary = QPlainTextEdit("\n".join(s.vocabulary))
         self.vocabulary.setPlaceholderText("One per line, e.g.\nKubernetes\nACME Corp\nMaria Gonzalez")
         self.vocabulary.setMaximumHeight(110)
@@ -194,6 +205,8 @@ class SettingsDialog(QDialog):
         s.hotkey = self.hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
         s.whisper_model = self.whisper_model.currentText().strip() or s.whisper_model
         s.whisper_device = self.whisper_device.currentText()
+        if IS_APPLE_SILICON:
+            s.whisper_backend = self.whisper_backend.currentData()
         s.vocabulary = [v.strip() for v in self.vocabulary.toPlainText().splitlines() if v.strip()]
         s.diarize = self.diarize.isChecked()
         s.hf_token = self.hf_token.text().strip() or None

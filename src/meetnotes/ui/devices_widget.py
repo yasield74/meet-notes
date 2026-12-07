@@ -43,9 +43,12 @@ class DeviceSelector(QWidget):
         self.warning.setStyleSheet("color: #d9480f;")
         self.warning.hide()
 
-        system_label = QLabel("Listen to:" if not IS_MAC else "System audio:")
-        system_label.setToolTip("The output your meeting app plays through. The other participants are recorded "
-                                "from here.\nTeams: Settings → Devices → Speaker.")
+        system_label = QLabel("Listen to:")
+        system_label.setToolTip(
+            "Everything your Mac plays, or just one app (e.g. Microsoft Teams). The other participants are "
+            "recorded from here." if IS_MAC else
+            "The output your meeting app plays through. The other participants are recorded "
+            "from here.\nTeams: Settings → Devices → Speaker.")
         mic_label = QLabel("Microphone:")
         mic_label.setToolTip("Your voice. Teams: Settings → Devices → Microphone.")
 
@@ -79,13 +82,16 @@ class DeviceSelector(QWidget):
             self._warn(f"Could not list audio devices: {e}")
             return
         warnings = []
-        self._fill(self.system_combo, devs.system, devs.default_system, self.settings.loopback_device,
-                   "Default output", warnings, "output")
+        if IS_MAC:  # the default entry *is* "All system audio"
+            self._fill(self.system_combo, devs.system, None, self.settings.loopback_device,
+                       devs.default_system or "Default", warnings, "app or device")
+        else:
+            self._fill(self.system_combo, devs.system, devs.default_system, self.settings.loopback_device,
+                       "Default output", warnings, "output")
         self._fill(self.mic_combo, devs.microphones, devs.default_mic, self.settings.mic_device,
                    "Default microphone", warnings, "microphone")
-        if IS_MAC and not devs.system:
-            warnings.append("No system-audio device found. Until the native macOS capture lands, install "
-                            "BlackHole to record the other participants.")
+        if devs.problem:
+            warnings.append(devs.problem)
         self._warn(" ".join(warnings))
         if was:
             self.start_monitoring()
@@ -104,7 +110,8 @@ class DeviceSelector(QWidget):
         else:
             combo.setCurrentIndex(0)
             if saved:
-                warnings.append(f"The saved {kind} “{saved}” isn't connected; the default will be used.")
+                state = "isn't running or connected" if IS_MAC else "isn't connected"
+                warnings.append(f"The saved {kind} “{saved}” {state}; the default will be used.")
         combo.blockSignals(False)
 
     def _warn(self, text: str) -> None:

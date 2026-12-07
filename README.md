@@ -4,21 +4,23 @@ Record Teams (or any) meetings, transcribe them, identify speakers, and get a su
 decisions and action items, all **locally**: Whisper for transcription, pyannote for speaker
 identification, and an Ollama LLM for the summary. No API keys or subscriptions.
 
-Status: **desktop app and command line, Windows.** macOS support comes in phase 4.
+Status: **desktop app and command line, on Windows and macOS (Apple Silicon, macOS 14+).**
 
 ## How it works
 
 The app records two tracks:
 
 - `mic.wav`: your microphone, labeled **You**.
-- `system.wav`: what your computer plays, i.e. the other participants. This uses WASAPI loopback on Windows.
+- `system.wav`: what your computer plays, i.e. the other participants. This uses WASAPI loopback on
+  Windows and ScreenCaptureKit on macOS (no virtual audio driver needed).
 
 Recording works with any Teams client and needs no bot or admin rights. After you stop:
 
-1. **Transcription:** faster-whisper `large-v3-turbo` runs on the GPU.
+1. **Transcription:** Whisper `large-v3-turbo` runs on the GPU: faster-whisper with CUDA on Windows,
+   mlx-whisper with Metal on Apple Silicon.
 2. **Clean-up:** word timings are fixed, and speaker sound that leaked into your mic (echo) is removed.
 3. **Speaker identification:** pyannote labels the people on the system track (Speaker 1, Speaker 2, …).
-4. **Summary:** Ollama (`qwen3:14b`) produces a structured summary: TL;DR, key points, decisions, action items (owner, due date, timestamp), open questions, next topics and risks.
+4. **Summary:** Ollama (`qwen3:14b` on Windows, `qwen3:8b` on a Mac by default) produces a structured summary: TL;DR, key points, decisions, action items (owner, due date, timestamp), open questions, next topics and risks.
 
 The files go to `~/MeetNotes/meetings/<date>_<title>/`: `transcript.md`, `summary.md`, and the JSON versions.
 
@@ -32,6 +34,42 @@ ollama pull qwen3:14b
 uv run meetnotes doctor         # checks GPU, Ollama, speaker ID, audio devices
 ```
 
+## Setup (macOS)
+
+Needs an Apple Silicon Mac with macOS 14 (Sonoma) or later. 16 GB of memory or more is recommended.
+
+```sh
+xcode-select --install                         # Command Line Tools (for the audio helper)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv sync
+sh scripts/build_mac_helper.sh                  # builds src/meetnotes/bin/mac_audiotap
+brew install ollama && brew services start ollama   # or download the app from ollama.com
+ollama pull qwen3:8b                           # qwen3:14b if you have 32 GB or more
+uv run meetnotes doctor
+```
+
+Then set up speaker identification as described below.
+
+**Permissions.** The first recording asks for two permissions. Both are granted to the app that
+started MeetNotes: Terminal (or iTerm, VS Code) when you use `uv run`.
+
+- **Microphone**, for your voice.
+- **Screen & System Audio Recording**, for the other participants. ScreenCaptureKit requires it even
+  though MeetNotes only keeps the audio. macOS asks again from time to time. If you deny it, allow it later
+  in System Settings → Privacy & Security, then restart MeetNotes.
+
+**Listen to** offers:
+
+- **All system audio** (the default): everything the Mac plays, except MeetNotes' own playback.
+- **One app**, e.g. *Microsoft Teams* or *Google Chrome* for Teams on the web. Notification sounds and
+  music stay out of the recording. The app must be running when you press Record.
+- A **BlackHole** virtual device, if you already route audio that way.
+
+From the command line: `uv run meetnotes devices`, then
+`uv run meetnotes set loopback_device "com.microsoft.teams2"` (a bundle id or app name).
+
+On a Mac, the global hotkey `Ctrl+Alt+R` means **⌘⌥R** (Qt's Ctrl is the Command key).
+
 ### Speaker identification (one-time)
 
 1. Create a free account at https://huggingface.co.
@@ -41,7 +79,7 @@ uv run meetnotes doctor         # checks GPU, Ollama, speaker ID, audio devices
 
 The model downloads on first use. After that, everything runs offline.
 
-### Choosing audio devices
+### Choosing audio devices (Windows)
 
 ```powershell
 uv run meetnotes devices
@@ -138,6 +176,8 @@ edit it, then run `meetnotes set prompt_template <name>`.
 - **Muting in Teams doesn't mute the recording.** MeetNotes records your microphone device directly, so
   what you say while muted in Teams is still in your track. Mute the device itself (or in Sonar) for
   private side conversations.
+- **Shared library:** put the data folder in OneDrive or iCloud Drive and point `MEETNOTES_HOME` at it
+  on both machines, so the Windows PC and the Mac see the same meetings. Only record on one at a time.
 - **Speed:** on an RTX 5080 the 86-second test meeting processed in about 13 s end to end (warm). Expect a few minutes for a 1-hour meeting.
 
 ## Development

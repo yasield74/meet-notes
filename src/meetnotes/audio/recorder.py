@@ -130,9 +130,9 @@ def make_system_source(settings: Settings) -> AudioSource:
 
         return WindowsLoopbackSource(settings.loopback_device)
     if IS_MAC:
-        from .mac_capture import MacSystemAudioSource
+        from .mac_capture import make_mac_system_source
 
-        return MacSystemAudioSource(settings.loopback_device)
+        return make_mac_system_source(settings.loopback_device)
     raise RuntimeError("System audio capture is only implemented for Windows and macOS")
 
 
@@ -184,7 +184,12 @@ class Recorder:
         return {k: t.level for k, t in self.tracks.items()}
 
     def errors(self) -> dict[str, str]:
-        return {k: t.error for k, t in self.tracks.items() if t.error}
+        out = {}
+        for k, t in self.tracks.items():
+            err = t.error or getattr(t.source, "error", None)  # writer failure, or the capture helper's
+            if err:
+                out[k] = err
+        return out
 
     def _write_meta(self, status: str) -> None:
         assert self.dir is not None and self.started_at is not None

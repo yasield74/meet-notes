@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..audio.recorder import Recorder
+from ..config import IS_MAC
 from ..pipeline.process import write_meta
 from ..services import Services
 from .common import fmt_clock, muted_color
@@ -238,7 +239,9 @@ class RecordPage(QWidget):
             self._mic_heard = True
         if "mic" in rec.tracks and not self._mic_heard and rec.elapsed > SILENT_WARNING_AFTER:
             problems.append("No sound from your microphone yet. If you have spoken, check that the right "
-                            "microphone is selected and not muted in Windows/Sonar.")
+                            "microphone is selected and " + (
+                                "that MeetNotes (or your Terminal) is allowed in System Settings → Privacy & "
+                                "Security → Microphone." if IS_MAC else "not muted in Windows/Sonar."))
         if problems:
             self.status_label.setText("⚠ " + "  ".join(problems))
             self.status_label.setStyleSheet("color: #d9480f;")

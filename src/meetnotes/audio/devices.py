@@ -18,9 +18,10 @@ SILENCE_AFTER = 0.3  # loopback sends no packets during silence: treat a quiet s
 @dataclass
 class DeviceList:
     microphones: list[str]
-    system: list[str]          # loopback outputs (Windows) / virtual devices (macOS stopgap)
+    system: list[str]          # loopback outputs (Windows) / apps and virtual devices (macOS)
     default_mic: str | None
     default_system: str | None
+    problem: str | None = None  # why system audio can't be listed (e.g. macOS helper missing)
 
 
 def rescan() -> None:
@@ -47,7 +48,7 @@ def list_devices(refresh: bool = False) -> DeviceList:
             continue
         if preferred_api and apis[d["hostapi"]]["name"] != preferred_api:
             continue
-        if IS_MAC and "blackhole" in d["name"].lower():
+        if IS_MAC and _is_virtual(d["name"]):
             continue
         if d["name"] not in mics:
             mics.append(d["name"])
@@ -61,13 +62,36 @@ def list_devices(refresh: bool = False) -> DeviceList:
 
     system: list[str] = []
     default_system = None
+    problem = None
     if IS_WINDOWS:
         system, default_system = _windows_loopbacks()
     elif IS_MAC:
-        system = [d["name"] for d in sd.query_devices()
-                  if d["max_input_channels"] > 0 and "blackhole" in d["name"].lower()]
-        default_system = system[0] if system else None
-    return DeviceList(mics, system, default_mic, default_system)
+        system, default_system, problem = _mac_targets(sd)
+    return DeviceList(mics, system, default_mic, default_system, problem)
+
+
+def _is_virtual(name: str) -> bool:
+    from .mac_capture import is_virtual_device
+
+    return is_virtual_device(name)
+
+
+def _mac_targets(sd) -> tuple[list[str], str | None, str | None]:
+    """'Listen to' on macOS: all system audio (default), one app's audio, or a virtual device."""
+    from .mac_capture import ALL_SYSTEM_AUDIO, helper_command, list_apps
+
+    virtual = [d["name"] for d in sd.query_devices() if d["max_input_channels"] > 0 and _is_virtual(d["name"])]
+    virtual = list(dict.fromkeys(virtual))
+    if not helper_command():
+        from .mac_capture import MISSING_HINT
+
+        return virtual, (virtual[0] if virtual else None), (None if virtual else MISSING_HINT)
+    try:
+        apps = [a.label for a in list_apps()]
+        problem = None
+    except Exception as e:  # e.g. permission not granted yet
+        apps, problem = [], str(e)
+    return apps + virtual, ALL_SYSTEM_AUDIO, problem
 
 
 def _windows_loopbacks() -> tuple[list[str], str | None]:
@@ -125,9 +149,9 @@ class LevelMonitor:
             from .windows_loopback import WindowsLoopbackSource
 
             return cls(WindowsLoopbackSource(device))
-        from .mac_capture import MacSystemAudioSource
+        from .mac_capture import make_mac_system_source
 
-        return cls(MacSystemAudioSource(device))
+        return cls(make_mac_system_source(device))
 
     def _on_frames(self, frames: np.ndarray) -> None:
         lvl = float(np.sqrt(np.mean(frames**2))) if frames.size else 0.0

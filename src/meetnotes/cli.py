@@ -13,7 +13,7 @@ from rich.markdown import Markdown
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
-from .config import IS_WINDOWS, load_settings
+from .config import IS_MAC, IS_WINDOWS, load_settings
 
 app = typer.Typer(help="MeetNotes: record, transcribe and summarize meetings locally.", no_args_is_help=True)
 console = Console()
@@ -119,6 +119,16 @@ def devices() -> None:
         console.print("[bold]Loopback devices (system audio):[/]")
         for name in list_loopback_devices():
             console.print(f"  - {name}")
+    elif IS_MAC:
+        from .audio.devices import list_devices
+
+        devs = list_devices()
+        console.print("[bold]System audio (loopback_device):[/]")
+        console.print(f"  - {devs.default_system or 'All system audio'}  [dim](default)[/]")
+        for name in devs.system:
+            console.print(f"  - {name}")
+        if devs.problem:
+            console.print(f"[yellow]{devs.problem}[/]")
     console.print("\nSet with `meetnotes set mic_device \"...\"` / `meetnotes set loopback_device \"...\"` "
                   "(any part of the name).")
 

@@ -8,7 +8,7 @@ import sys
 from rich.console import Console
 from rich.table import Table
 
-from .config import IS_WINDOWS, Settings
+from .config import IS_MAC, Settings
 
 OK, WARN, FAIL = "[green]OK[/]", "[yellow]WARN[/]", "[red]FAIL[/]"
 
@@ -44,7 +44,16 @@ def run_checks(settings: Settings, console: Console | None = None) -> bool:
         except Exception as e:
             rows.append(("Whisper", FAIL, repr(e)))
     else:
-        rows.append(("Whisper", OK, f"mlx-whisper {settings.whisper_model}"))
+        try:
+            import importlib
+
+            importlib.import_module("mlx_whisper")
+            from .transcribe.mlx_backend import MLX_MODELS
+
+            repo = MLX_MODELS.get(settings.whisper_model, settings.whisper_model)
+            rows.append(("Whisper", OK, f"mlx-whisper {settings.whisper_model} ({repo}, downloads on first use)"))
+        except Exception as e:
+            rows.append(("Whisper", FAIL, f"mlx-whisper not available ({e}); run `uv sync`"))
 
     # Ollama
     try:
@@ -79,14 +88,16 @@ def run_checks(settings: Settings, console: Console | None = None) -> bool:
         rows.append(("Microphone", OK, mic["name"]))
     except Exception as e:
         rows.append(("Microphone", FAIL, repr(e)))
-    try:
-        from .audio.recorder import make_system_source
+    if IS_MAC:
+        rows.extend(_mac_audio_rows(settings))
+    else:
+        try:
+            from .audio.recorder import make_system_source
 
-        src = make_system_source(settings)
-        rows.append(("System audio", OK, src.describe()))
-    except Exception as e:
-        hint = "" if IS_WINDOWS else " (macOS: install BlackHole until the native helper ships)"
-        rows.append(("System audio", FAIL, f"{e}{hint}"))
+            src = make_system_source(settings)
+            rows.append(("System audio", OK, src.describe()))
+        except Exception as e:
+            rows.append(("System audio", FAIL, str(e)))
 
     table = Table(title="MeetNotes doctor", show_lines=False)
     table.add_column("Check")
@@ -96,6 +107,36 @@ def run_checks(settings: Settings, console: Console | None = None) -> bool:
         table.add_row(*r)
     console.print(table)
     return all(r[1] != FAIL for r in rows)
+
+
+def _mac_audio_rows(settings: Settings) -> list[tuple[str, str, str]]:
+    from .audio import mac_capture as mc
+
+    rows = []
+    version = platform.mac_ver()[0]
+    major = int(version.split(".")[0]) if version else 0
+    rows.append(("macOS", OK if major >= 14 else FAIL,
+                 version + ("" if major >= 14 else " (MeetNotes needs macOS 14 Sonoma or later)")))
+    if platform.machine() != "arm64":
+        rows.append(("Mac model", FAIL, "Intel Macs aren't supported (PyTorch no longer ships for them)"))
+    if mc.is_virtual_device(settings.loopback_device):
+        rows.append(("System audio", OK, f"virtual device {settings.loopback_device}"))
+        return rows
+    cmd = mc.helper_command()
+    if not cmd:
+        rows.append(("System audio", FAIL, mc.MISSING_HINT))
+        return rows
+    rows.append(("Audio helper", OK, cmd[0]))
+    try:
+        if mc.screen_recording_allowed(cmd):
+            target = settings.loopback_device or mc.ALL_SYSTEM_AUDIO
+            rows.append(("System audio", OK, f"{target} (Screen & System Audio Recording allowed)"))
+        else:
+            rows.append(("System audio", WARN, "permission not granted yet: macOS asks on the first recording, "
+                         "or allow it in System Settings → Privacy & Security → Screen & System Audio Recording"))
+    except Exception as e:
+        rows.append(("System audio", FAIL, str(e)))
+    return rows
 
 
 def _hf_cached(repo_id: str) -> bool:

@@ -10,3 +10,7 @@ build/
 *.flac
 *.mp4
 *.m4a
+# macOS audio helper build output
+native/mac_audiotap/.build/
+src/meetnotes/bin/
+.DS_Store
