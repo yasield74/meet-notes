@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+# recordings never belong in the repo
+*.wav
+*.flac
+*.mp4
+*.m4a
