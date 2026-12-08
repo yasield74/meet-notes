@@ -70,11 +70,24 @@ class TasksPage(QWidget):
         lay.setSpacing(12)
         lay.addWidget(headline("Tasks"))
         lay.addLayout(top)
-        lay.addWidget(self.tree)
+        from PySide6.QtWidgets import QStackedWidget
+
+        from .common import empty_state
+
+        self.tree.setProperty("comfortable", True)
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self.tree)
+        self._done_state = empty_state("task_alt", "All caught up",
+                                       "No open action items. New ones appear here after each meeting.")
+        self._none_state = empty_state("filter_list", "No matching tasks", "Try another filter.")
+        self._stack.addWidget(self._done_state)
+        self._stack.addWidget(self._none_state)
+        lay.addWidget(self._stack, 1)
         hint = QLabel("Tick a task when it's done. Double-click a task to open its meeting at the moment it "
                       "was agreed.")
         theme.set_role(hint, "muted")
         lay.addWidget(hint)
+        self._hint = hint
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
@@ -96,7 +109,7 @@ class TasksPage(QWidget):
         self.tree.clear()
         muted = QColor(muted_color())
         for r in rows:
-            it = QTreeWidgetItem(["", r["task"], r["owner"] or "—", r["due"] or "", r["priority"] or "",
+            it = QTreeWidgetItem(["", r["task"], r["owner"] or "—", r["due"] or "", (r["priority"] or "").title(),
                                   r["meeting_title"] or r["meeting_id"], fmt_date(r["meeting_started_at"])])
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(0, Qt.CheckState.Checked if r["done"] else Qt.CheckState.Unchecked)
@@ -120,6 +133,9 @@ class TasksPage(QWidget):
         self.tree.blockSignals(False)
         n_open = sum(1 for r in rows if not r["done"])
         self.count_label.setText(f"{n_open} open")
+        filtered = bool(q) or self.mine_only.isChecked()
+        self._stack.setCurrentWidget(self.tree if rows else (self._none_state if filtered else self._done_state))
+        self._hint.setVisible(bool(rows))
 
     def _toggled(self, item: QTreeWidgetItem, column: int) -> None:
         if column != 0:

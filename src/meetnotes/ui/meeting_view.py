@@ -1,13 +1,13 @@
-"""One meeting: summary, action items, transcript, speakers and notes, with audio playback."""
+"""One meeting: the brief (summary + action items), transcript, speakers and notes, with audio playback
+and a who-spoke-when timeline."""
 
 from __future__ import annotations
 
 import bisect
 import html
-import re
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextFormat
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -29,13 +29,10 @@ from PySide6.QtWidgets import (
     QTextBrowser,
     QTextEdit,
     QToolButton,
-    QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from ..llm.schema import to_markdown
 from ..llm.summarizer import fmt_ts
 from ..pipeline.queue import Job
 from ..services import Services
@@ -49,14 +46,12 @@ from .common import (
     list_prompt_templates,
     muted_color,
     open_path,
-    parse_ts,
     speaker_color,
 )
 from . import theme
+from .brief import SpeakerTimeline, SummaryBrief, avatar, short_clock
 from .icons import icon
 from .player import AudioPlayer, meeting_tracks
-
-_TS_CODE = re.compile(r"`\[(\d{1,2}:\d\d:\d\d)\]`")
 
 
 class MeetingView(QWidget):
@@ -81,7 +76,7 @@ class MeetingView(QWidget):
         self.title_edit.editingFinished.connect(self._title_edited)
         self.info = QLabel()
         theme.set_role(self.info, "muted")
-        self.info.setContentsMargins(7, 0, 0, 0)
+        self.info.hide()  # kept for tooltips/tests; the chips below show the same facts
         self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.ask_btn = QToolButton(text="Ask")
@@ -90,32 +85,37 @@ class MeetingView(QWidget):
         self.copy_btn = QToolButton(text="Share")
         self.copy_btn.setToolTip("Copy, email or export this meeting")
         theme.menu_button(self.copy_btn, self._build_share_menu())
-        self.process_btn = QToolButton(text="Process")
-        self.process_btn.setToolTip("Transcribe or summarize again")
-        theme.menu_button(self.process_btn, self._build_process_menu())
-        self.folder_btn = QToolButton()
-        self.folder_btn.setToolTip("Open the meeting folder")
-        self.folder_btn.clicked.connect(lambda: self.mid and open_path(self.svc.repo.folder(self.mid)))
-        self.delete_btn = QToolButton()
-        self.delete_btn.setToolTip("Delete this meeting")
-        self.delete_btn.clicked.connect(self._delete)
+        self.more_btn = QToolButton()
+        self.more_btn.setToolTip("More: process again, open folder, delete")
+        self._process_menu = self._build_process_menu()
+        more = QMenu(self)
+        more.setToolTipsVisible(True)
+        self._process_action = more.addMenu(self._process_menu)
+        self._process_action.setText("Process again")
+        more.addSeparator()
+        more.addAction("Open folder", lambda: self.mid and open_path(self.svc.repo.folder(self.mid)))
+        self._delete_action = more.addAction("Delete meeting…", self._delete)
+        self.more_btn.setMenu(more)
+        self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        theme.set_variant(self.more_btn, "icon")
+        self.more_btn.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
         for b in (self.ask_btn, self.copy_btn):
             theme.set_variant(b, "tonal")
-        for b in (self.folder_btn, self.delete_btn):
-            theme.set_variant(b, "icon")
-        for b in (self.ask_btn, self.copy_btn, self.process_btn):
             b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self._header_icons()
         theme.notifier.changed.connect(lambda _t: (self._header_icons(), self.refresh()))
 
+        self.meta_row = QHBoxLayout()
+        self.meta_row.setContentsMargins(6, 0, 0, 0)
+        self.meta_row.setSpacing(6)
         head = QHBoxLayout()
         titles = QVBoxLayout()
-        titles.setSpacing(0)
+        titles.setSpacing(6)
         titles.addWidget(self.title_edit)
-        titles.addWidget(self.info)
+        titles.addLayout(self.meta_row)
         head.addLayout(titles, 1)
-        head.setSpacing(6)
-        for b in (self.ask_btn, self.copy_btn, self.process_btn, self.folder_btn, self.delete_btn):
+        head.setSpacing(8)
+        for b in (self.ask_btn, self.copy_btn, self.more_btn):
             head.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
 
         # ---- status banner (processing / failed / not processed yet)
@@ -140,28 +140,17 @@ class MeetingView(QWidget):
 
         # ---- tabs
         self.tabs = QTabWidget()
-        self.summary_view = QTextBrowser()
-        self.summary_view.setOpenLinks(False)
-        self.summary_view.anchorClicked.connect(self._link)
-        self.tabs.addTab(self.summary_view, "Summary")
-
-        self.tasks_tree = QTreeWidget()
-        self.tasks_tree.setHeaderLabels(["Done", "Task", "Owner", "Due", "Priority", "At"])
-        self.tasks_tree.setRootIsDecorated(False)
-        self.tasks_tree.setWordWrap(True)
-        hdr = self.tasks_tree.header()
-        hdr.setStretchLastSection(False)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for c in (0, 2, 3, 4, 5):
-            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
-        self.tasks_tree.itemChanged.connect(self._task_toggled)
-        self.tasks_tree.itemDoubleClicked.connect(self._task_double_clicked)
-        self.tabs.addTab(self.tasks_tree, "Action items")
+        self.brief = SummaryBrief()
+        self.brief.seek.connect(lambda sec: (self.player.seek(sec, play=True),
+                                             self._highlight(self._utt_at(sec), scroll=True)))
+        self.brief.task_toggled.connect(self._task_toggled)
+        self.tabs.addTab(self.brief, "Summary")
 
         transcript_tab = QWidget()
         self.transcript_view = QTextBrowser()
         self.transcript_view.setOpenLinks(False)
         self.transcript_view.anchorClicked.connect(self._link)
+        self.transcript_view.setObjectName("transcript")
         self.find_edit = QLineEdit(placeholderText="Find in transcript (Enter for next)")
         self.find_edit.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.find_edit.returnPressed.connect(self._find_next)
@@ -179,17 +168,25 @@ class MeetingView(QWidget):
 
         speakers_tab = QWidget()
         self.speakers_table = QTableWidget(0, 4)
-        self.speakers_table.setHorizontalHeaderLabels(["Detected as", "Name", "Talk time", ""])
+        self.speakers_table.setHorizontalHeaderLabels(["Detected as", "Name", "Share of talk time", ""])
         self.speakers_table.verticalHeader().hide()
+        self.speakers_table.verticalHeader().setDefaultSectionSize(56)
+        self.speakers_table.setShowGrid(False)
+        self.speakers_table.setIconSize(QSize(28, 28))
+        self.speakers_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.speakers_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         sh = self.speakers_table.horizontalHeader()
         sh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for c in (0, 2, 3):
-            sh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        sh.resizeSection(2, 240)
+        sh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.speakers_table.itemChanged.connect(self._speaker_renamed)
         sl = QVBoxLayout(speakers_tab)
         sl.setContentsMargins(0, 12, 0, 0)
-        hint = QLabel("Double-click a name to change it. ▶ plays a sample so you can tell who is who. "
-                      "Names update the transcript, summary and tasks instantly.")
+        hint = QLabel("Double-click a name to change it, and play a sample to hear who is who. "
+                      "New names show up in the transcript, summary and tasks right away.")
         hint.setWordWrap(True)
         theme.set_role(hint, "muted")
         sl.addWidget(hint)
@@ -204,6 +201,19 @@ class MeetingView(QWidget):
 
         self.player = AudioPlayer()
         self.player.position_changed.connect(self._playback_position)
+        self.timeline = SpeakerTimeline()
+        self.player.duration_changed.connect(self.timeline.set_duration)
+        self.timeline.seek.connect(lambda sec: (self.player.seek(sec, play=self.player.is_playing()),
+                                                self.timeline.set_position(sec),
+                                                self._highlight(self._utt_at(sec), scroll=True)))
+        dock = QFrame()
+        dock.setProperty("card", "player")
+        dl = QVBoxLayout(dock)
+        dl.setContentsMargins(16, 12, 16, 6)
+        dl.setSpacing(4)
+        dl.addWidget(self.timeline)
+        dl.addWidget(self.player)
+        self._dock = dock
 
         content = QWidget()
         cl = QVBoxLayout(content)
@@ -212,14 +222,12 @@ class MeetingView(QWidget):
         cl.addLayout(head)
         cl.addWidget(self.banner)
         cl.addWidget(self.tabs, 1)
-        cl.addWidget(self.player)
+        cl.addWidget(dock)
 
-        self.placeholder = QLabel("Select a meeting, or start a new recording.")
-        self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        theme.set_role(self.placeholder, "muted")
-        f = self.placeholder.font()
-        f.setPixelSize(16)
-        self.placeholder.setFont(f)
+        from .common import empty_state
+
+        self.placeholder = empty_state("event_note", "No meeting selected",
+                                       "Pick a meeting on the left, or start a new recording.")
         self._stack = QStackedLayout(self)
         self._stack.addWidget(self.placeholder)
         self._stack.addWidget(content)
@@ -256,7 +264,7 @@ class MeetingView(QWidget):
         self._meeting = m
         self._stack.setCurrentIndex(1)
         scrolls = [] if reset_scroll else [w.verticalScrollBar().value() for w in
-                                           (self.summary_view, self.transcript_view)]
+                                           (self.brief, self.transcript_view)]
         self._filling = True
         try:
             if not self.title_edit.hasFocus():
@@ -264,7 +272,6 @@ class MeetingView(QWidget):
                 self.title_edit.setCursorPosition(0)  # show the start of long titles
             self._fill_info(m)
             self._fill_summary(m)
-            self._fill_tasks()
             self._fill_transcript()
             self._fill_speakers()
             if not self.notes_edit.hasFocus() or reset_scroll:
@@ -275,8 +282,8 @@ class MeetingView(QWidget):
                 self.notes_edit.setPlaceholderText("Notes typed on the Record page are saved here when you stop.")
         finally:
             self._filling = False
-        for w, v in zip((self.summary_view, self.transcript_view), scrolls):
-            w.verticalScrollBar().setValue(v)
+        for w, v in zip((self.brief, self.transcript_view), scrolls):
+            QTimer.singleShot(0, lambda w=w, v=v: w.verticalScrollBar().setValue(v))
 
         folder = self.svc.repo.folder(self.mid)
         if self._loaded_folder != folder or not self.player.has_audio:
@@ -285,8 +292,8 @@ class MeetingView(QWidget):
         active = self.svc.queue.jobs(active_only=True, meeting_id=self.mid, limit=1)
         self._update_banner(active[0] if active else None)
         busy = m["status"] in BUSY
-        self.delete_btn.setEnabled(m["status"] != "recording")
-        self.process_btn.setEnabled(not busy)
+        self._delete_action.setEnabled(m["status"] != "recording")
+        self._process_action.setEnabled(not busy)
         has_audio = bool(meeting_tracks(folder))
         for a in self._needs_audio:
             a.setEnabled(has_audio)
@@ -301,49 +308,57 @@ class MeetingView(QWidget):
         if m.get("source_file"):
             bits.append("imported")
         self.info.setText("  ·  ".join(b for b in bits if b))
+        while self.meta_row.count():
+            w = self.meta_row.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+
+        def chip(text: str, kind: str = "meta", tip: str = "") -> None:
+            lbl = QLabel(text)
+            lbl.setProperty("chip", kind)
+            lbl.setToolTip(tip)
+            self.meta_row.addWidget(lbl)
+
+        chip(fmt_date(m.get("started_at"), with_year=True))
+        if m.get("duration_sec"):
+            chip(fmt_duration(m.get("duration_sec")))
+        n_speakers = len(self.svc.repo.speakers(self.mid)) if m["status"] not in ("recording",) else 0
+        if n_speakers:
+            chip(f"{n_speakers} speaker{'s' if n_speakers != 1 else ''}")
+        if m["status"] != "ready":
+            chip(STATUS_TEXT.get(m["status"], m["status"] or "").lstrip("● "),
+                 "error" if m["status"] == "error" else "neutral")
+        if m.get("source_file"):
+            chip("Imported", tip=str(m.get("source_file")))
+        models = " and ".join(x for x in (m.get("whisper_model"), m.get("llm_model")) if x)
+        lock = theme.glyph_png("lock", theme.current().onTertiaryContainer, 14, filled=True)
+        chip(f"<img src='{lock}' width='13' height='13'>&nbsp;On this computer", "private",
+             "Recorded, transcribed and summarized locally" + (f" with {models}" if models else "")
+             + ". Nothing was sent to the cloud.")
+        self.meta_row.addStretch(1)
+
+    def _speaker_colors(self) -> dict[str, str]:
+        """Display name -> color, in order of first appearance (same order as the Speakers tab)."""
+        return {sp["name"]: speaker_color(i) for i, sp in enumerate(self.svc.repo.speakers(self.mid))}
 
     def _fill_summary(self, m: dict) -> None:
         summary = self.svc.repo.summary(self.mid)
         if summary is None:
-            msg = {"recording": "Recording in progress…", "transcribing": "Transcribing…",
-                   "summarizing": "Writing the summary…", "queued": "Waiting to be processed…",
-                   "error": "Processing failed. See the message above."}.get(m["status"],
-                                                                         "No summary yet.")
-            self.summary_view.setHtml(f"<p style='color:{muted_color()}'>{html.escape(msg)}</p>")
+            msg, ic = {"recording": ("Recording in progress. The summary is written when you stop.", "mic"),
+                       "transcribing": ("Transcribing…", "graphic_eq"),
+                       "summarizing": ("Writing the summary…", "auto_awesome"),
+                       "queued": ("Waiting to be processed…", "hourglass_top"),
+                       "error": ("Processing failed. See the message above.", "error")}.get(
+                m["status"], ("No summary yet.", "summarize"))
+            self.brief.set_message(msg, ic)
             self.copy_btn.setEnabled(False)
+            self.tabs.setTabText(0, "Summary")
             return
         self.copy_btn.setEnabled(True)
-        md = to_markdown(summary)
-        md = md.split("\n", 2)[2] if md.startswith("# ") else md  # the header already shows the title
-        # mark done action items, in order
-        done = [bool(a["done"]) for a in self.svc.repo.action_items(meeting_id=self.mid)]
-        it = iter(done)
-
-        def tick(match: re.Match) -> str:
-            return "- [x] " if next(it, False) else "- [ ] "
-
-        md = re.sub(r"^- \[ \] ", tick, md, flags=re.M)
-        md = _TS_CODE.sub(lambda mm: f"[{mm.group(1)}](t:{parse_ts(mm.group(1))})", md)
-        self.summary_view.setMarkdown(md)
-
-    def _fill_tasks(self) -> None:
-        self.tasks_tree.blockSignals(True)
-        self.tasks_tree.clear()
-        for a in self.svc.repo.action_items(meeting_id=self.mid):
-            item = QTreeWidgetItem(["", a["task"], a["owner"] or "—", a["due"] or "", a["priority"] or "",
-                                    a["timestamp"] or ""])
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(0, Qt.CheckState.Checked if a["done"] else Qt.CheckState.Unchecked)
-            item.setData(0, Qt.ItemDataRole.UserRole, a["id"])
-            if a["done"]:
-                _strike(item)
-            if a["timestamp"]:
-                item.setToolTip(5, "Double-click to play this moment")
-            self.tasks_tree.addTopLevelItem(item)
-        self.tasks_tree.blockSignals(False)
-        n_open = sum(1 for i in range(self.tasks_tree.topLevelItemCount())
-                     if self.tasks_tree.topLevelItem(i).checkState(0) == Qt.CheckState.Unchecked)
-        self.tabs.setTabText(1, f"Action items ({n_open})" if n_open else "Action items")
+        items = self.svc.repo.action_items(meeting_id=self.mid)
+        self.brief.set_summary(summary, items, self._speaker_colors())
+        n_open = sum(1 for a in items if not a["done"])
+        self.tabs.setTabText(0, f"Summary · {n_open} to do" if n_open else "Summary")
 
     def _fill_transcript(self) -> None:
         utts = self.svc.repo.transcript(self.mid)
@@ -351,37 +366,67 @@ class MeetingView(QWidget):
         self._current_utt = -1
         if not utts:
             self.transcript_view.setHtml(f"<p style='color:{muted_color()}'>No transcript yet.</p>")
+            self.timeline.set_data([], {}, 0.0)
             return
-        colors: dict[str, str] = {}
+        colors = self._speaker_colors()
         muted = muted_color()
         parts = []
+        prev = None
         for u in utts:
             c = colors.setdefault(u.speaker, speaker_color(len(colors)))
-            parts.append(
-                f"<p style='margin-bottom:6px'><a href='t:{u.start}' style='color:{muted};text-decoration:none'>"
-                f"{fmt_ts(u.start)}</a>&nbsp;&nbsp;<b style='color:{c}'>{html.escape(u.speaker)}</b>"
-                f"&nbsp;&nbsp;{html.escape(u.text)}</p>"
-            )
+            ts = f"<a href='t:{u.start}' style='color:{muted};text-decoration:none;font-size:12px'>{short_clock(fmt_ts(u.start))}</a>"
+            if u.speaker != prev:
+                head = (f"<span style='color:{c};font-weight:600'>{html.escape(u.speaker)}</span>"
+                        f"&nbsp;&nbsp;{ts}<br>")
+                top = 14
+            else:
+                head, top = "", 2
+            parts.append(f"<p style='margin-top:{top}px;margin-bottom:2px;line-height:150%'>{head}"
+                         f"{html.escape(u.text)}</p>")
+            prev = u.speaker
+        self._timeline_data = (utts, colors)
         self.transcript_view.setHtml("".join(parts))
+        self.timeline.set_data(utts, colors, self.player.duration())
 
     def _fill_speakers(self) -> None:
         t = self.speakers_table
         t.blockSignals(True)
         t.setRowCount(0)
-        for row, s in enumerate(self.svc.repo.speakers(self.mid)):
+        speakers = self.svc.repo.speakers(self.mid)
+        total = sum(sp["seconds"] for sp in speakers) or 1.0
+        for row, sp in enumerate(speakers):
+            color = speaker_color(row)
             t.insertRow(row)
-            label = QTableWidgetItem(s["label"])
+            label = QTableWidgetItem(sp["label"])
             label.setFlags(label.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            label.setForeground(QColor(speaker_color(row)))
-            name = QTableWidgetItem(s["name"])
-            name.setData(Qt.ItemDataRole.UserRole, s["label"])
-            talk = QTableWidgetItem(f"{fmt_duration(s['seconds'])}  ({s['turns']} turns)")
-            talk.setFlags(talk.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            label.setForeground(QColor(color))
+            label.setIcon(QIcon(avatar(sp["name"], color, 28)))
+            name = QTableWidgetItem(sp["name"])
+            name.setData(Qt.ItemDataRole.UserRole, sp["label"])
+            name.setToolTip("Double-click to rename")
             t.setItem(row, 0, label)
             t.setItem(row, 1, name)
-            t.setItem(row, 2, talk)
-            btn = QToolButton(text="▶ Sample")
-            btn.clicked.connect(lambda _=False, lbl=s["label"]: self._play_sample(lbl))
+            share = sp["seconds"] / total
+            cell = QWidget()
+            cl = QVBoxLayout(cell)
+            cl.setContentsMargins(0, 8, 16, 8)
+            cl.setSpacing(4)
+            txt = QLabel(f"{share:.0%}  ·  {fmt_duration(sp['seconds'])}, {sp['turns']} turns")
+            theme.set_role(txt, "muted")
+            bar = QProgressBar()
+            bar.setRange(0, 1000)
+            bar.setValue(int(share * 1000))
+            bar.setTextVisible(False)
+            bar.setFixedHeight(6)
+            bar.setStyleSheet(f"QProgressBar::chunk {{ background: {color}; border-radius: 3px; }}")
+            cl.addWidget(txt)
+            cl.addWidget(bar)
+            t.setCellWidget(row, 2, cell)
+            btn = QToolButton(text="Sample")
+            btn.setIcon(icon("play_circle", "primary"))
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            btn.setToolTip("Play a few seconds of this speaker")
+            btn.clicked.connect(lambda _=False, lbl=sp["label"]: self._play_sample(lbl))
             t.setCellWidget(row, 3, btn)
         t.blockSignals(False)
 
@@ -503,9 +548,7 @@ class MeetingView(QWidget):
     def _header_icons(self) -> None:
         self.ask_btn.setIcon(icon("auto_awesome", "onSecondaryContainer"))
         self.copy_btn.setIcon(icon("share", "onSecondaryContainer"))
-        self.process_btn.setIcon(icon("sync", "primary"))
-        self.folder_btn.setIcon(icon("folder_open", "onSurfaceVariant"))
-        self.delete_btn.setIcon(icon("delete", "onSurfaceVariant"))
+        self.more_btn.setIcon(icon("more_vert"))
 
     # ------------------------------------------------------------------ share / export
     def _build_share_menu(self) -> QMenu:
@@ -631,19 +674,10 @@ class MeetingView(QWidget):
         if self.mid and not self.notes_edit.isReadOnly():
             self.svc.repo.set_notes(self.mid, self.notes_edit.toPlainText())
 
-    def _task_toggled(self, item: QTreeWidgetItem, column: int) -> None:
-        if column != 0:
-            return
-        done = item.checkState(0) == Qt.CheckState.Checked
-        self.svc.repo.set_done(item.data(0, Qt.ItemDataRole.UserRole), done)
-        self.refresh()
+    def _task_toggled(self, item_id: int, done: bool) -> None:
+        self.svc.repo.set_done(item_id, done)
+        QTimer.singleShot(0, self.refresh)  # don't rebuild the card inside its own signal
         self.meeting_changed.emit(self.mid)
-
-    def _task_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
-        sec = parse_ts(item.text(5))
-        if sec is not None:
-            self.player.seek(sec, play=True)
-            self._highlight(self._utt_at(sec), scroll=True)
 
     def _speaker_renamed(self, item: QTableWidgetItem) -> None:
         if item.column() != 1 or not self.mid:
@@ -672,6 +706,7 @@ class MeetingView(QWidget):
         return max(0, bisect.bisect_right(self._starts, sec + 0.05) - 1) if self._starts else -1
 
     def _playback_position(self, sec: float) -> None:
+        self.timeline.set_position(sec)
         if self.player.is_playing():
             idx = self._utt_at(sec)
             if idx != self._current_utt:
@@ -715,10 +750,3 @@ class MeetingView(QWidget):
             self.transcript_view.moveCursor(QTextCursor.MoveOperation.Start)
             self.transcript_view.find(text)
 
-
-def _strike(item: QTreeWidgetItem) -> None:
-    for c in range(1, item.columnCount()):
-        f = QFont(item.font(c))
-        f.setStrikeOut(True)
-        item.setFont(c, f)
-        item.setForeground(c, QColor(muted_color()))

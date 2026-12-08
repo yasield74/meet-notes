@@ -25,7 +25,7 @@ from ..services import Services
 from . import theme
 from .common import BUSY, STATUS_TEXT, Debouncer, fmt_date, fmt_duration, headline, open_path, status_color
 from .icons import icon
-from .list_items import TwoLineDelegate, set_row
+from .list_items import TwoLineDelegate, date_group, header_item, set_row
 from .meeting_view import MeetingView
 FILE_FILTER = "Audio or video (" + " ".join(f"*{e}" for e in sorted(AUDIO_EXTS)) + ")"
 
@@ -53,7 +53,6 @@ class MeetingsPage(QWidget):
         self.list = QTreeWidget()
         self.list.setHeaderLabels(["Meeting", "Date", "Length", "Tasks"])
         self.list.setRootIsDecorated(False)
-        self.list.setUniformRowHeights(True)
         self.list.setHeaderHidden(True)
         self.list.setMouseTracking(True)
         self.list.setItemDelegate(TwoLineDelegate(self.list, 68))
@@ -77,7 +76,18 @@ class MeetingsPage(QWidget):
         top.addWidget(self.search, 1)
         top.addWidget(self.import_btn)
         ll.addLayout(top)
-        ll.addWidget(self.list)
+        from PySide6.QtWidgets import QStackedWidget
+
+        from .common import empty_state
+
+        self._list_stack = QStackedWidget()
+        self._list_stack.addWidget(self.list)
+        self._empty = empty_state("mic", "No meetings yet",
+                                  "Record your next call, or import an existing recording.")
+        self._no_hits = empty_state("search", "Nothing found", "Try other words, or clear the search.")
+        self._list_stack.addWidget(self._empty)
+        self._list_stack.addWidget(self._no_hits)
+        ll.addWidget(self._list_stack)
 
         self.view = MeetingView(svc)
         self.view.meeting_changed.connect(lambda _mid: self.reload())
@@ -105,13 +115,21 @@ class MeetingsPage(QWidget):
         self.list.blockSignals(True)
         self.list.clear()
         restore = None
-        for m in self.svc.repo.list_meetings(query=q):
+        group = None
+        meetings = self.svc.repo.list_meetings(query=q)
+        for m in meetings:
+            g = date_group(m["started_at"])
+            if g != group and not q:  # search results are ranked, not grouped
+                self.list.addTopLevelItem(header_item(g))
+                group = g
             status = m["status"] or ""
             it = QTreeWidgetItem([m["title"] or m["id"], fmt_date(m["started_at"]),
                                   fmt_duration(m["duration_sec"]), str(m["open_tasks"] or "")])
             it.setData(0, Qt.ItemDataRole.UserRole, m["id"])
             bits = [fmt_date(m["started_at"]), fmt_duration(m["duration_sec"])]
-            if status != "ready":
+            if status == "error":
+                bits.append("Failed")
+            if status not in ("ready", "error"):
                 bits.append(STATUS_TEXT.get(status, status).lstrip("● "))
             set_row(it, title=m["title"] or m["id"], supporting="  ·  ".join(b for b in bits if b),
                     dot=status_color(status), italic=status in BUSY,
@@ -126,6 +144,7 @@ class MeetingsPage(QWidget):
             if m["id"] == current:
                 restore = it
         self.list.blockSignals(False)
+        self._list_stack.setCurrentWidget(self.list if meetings else (self._no_hits if q else self._empty))
         if restore is not None:
             self.list.setCurrentItem(restore)
             self.view.refresh()
@@ -153,6 +172,8 @@ class MeetingsPage(QWidget):
         self.view.show_meeting(mid, at)
 
     def _selected(self, item: QTreeWidgetItem | None, _prev) -> None:
+        if item is not None and item.data(0, Qt.ItemDataRole.UserRole) is None:
+            return  # a date header
         self.view.show_meeting(item.data(0, Qt.ItemDataRole.UserRole) if item else None)
 
     def _context_menu(self, pos) -> None:
@@ -160,6 +181,8 @@ class MeetingsPage(QWidget):
         if not item:
             return
         mid = item.data(0, Qt.ItemDataRole.UserRole)
+        if mid is None:
+            return
         menu = QMenu(self)
         menu.addAction("Summarize again", lambda: self.svc.queue.submit(mid, "summarize") and self.reload())
         menu.addAction("Transcribe and summarize again", lambda: (self.select(mid), self.view._reprocess()))

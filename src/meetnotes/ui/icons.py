@@ -26,6 +26,9 @@ ICONS = (
     # status
     "warning", "error", "info", "check_circle", "person", "groups", "record_voice_over", "lightbulb",
     "dark_mode", "light_mode", "palette", "notifications", "hourglass_top",
+    # meeting brief, empty states
+    "lock", "help", "event", "flag", "arrow_forward", "play_circle", "forum", "checklist", "inbox",
+    "summarize", "keyboard_arrow_right",
 )
 
 _ASSETS = Path(__file__).parent / "assets"

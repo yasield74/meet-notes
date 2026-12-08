@@ -271,3 +271,47 @@ def card(title: str | None = None, kind: str = "low", margins: int = 16):
 
         lay.addWidget(set_role(QLabel(title), "title"))
     return frame, lay
+
+
+def empty_state(icon_name: str, title: str, text: str = "", action=None):
+    """M3-style empty state: large icon in a tonal circle, a title, a hint and an optional button.
+    action: (label, callback) or None."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+
+    from .icons import icon
+    from .theme import set_role, set_variant
+
+    w = QWidget()
+    lay = QVBoxLayout(w)
+    lay.setSpacing(12)
+    lay.addStretch(2)
+    badge = QLabel()
+    badge.setProperty("iconBadge", "empty")
+    badge.setFixedSize(80, 80)
+    badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    badge.setPixmap(icon(icon_name, "primary").pixmap(36, 36))
+    lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignHCenter)
+    lay.addSpacing(4)
+    t = set_role(QLabel(title), "title-large")
+    t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lay.addWidget(t)
+    if text:
+        h = set_role(QLabel(text), "muted")
+        h.setWordWrap(True)
+        h.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # A wrapped label placed with an alignment gets its one-line height, which crops the text:
+        # give it a fixed width and the height that width needs.
+        h.ensurePolished()
+        width = min(380, max(240, h.fontMetrics().horizontalAdvance(text) // 2 + 40))
+        h.setFixedWidth(width)
+        h.setMinimumHeight(h.heightForWidth(width) + 2)
+        lay.addWidget(h, 0, Qt.AlignmentFlag.AlignHCenter)
+    if action:
+        b = QPushButton(action[0])
+        set_variant(b, "filled")
+        b.clicked.connect(action[1])
+        lay.addSpacing(8)
+        lay.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+    lay.addStretch(3)
+    return w

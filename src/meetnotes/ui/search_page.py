@@ -44,7 +44,20 @@ class SearchPage(QWidget):
         lay.addWidget(headline("Search"))
         lay.addWidget(self.query)
         lay.addWidget(self.count)
-        lay.addWidget(self.results, 1)
+        from PySide6.QtWidgets import QStackedWidget
+
+        from .common import empty_state
+
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self.results)
+        self._idle = empty_state("forum", "Search everything that was said",
+                                 "Type a few words to find them in every transcript. Click a result to hear "
+                                 "that moment.")
+        self._none = empty_state("search", "No matches", "Try fewer or different words.")
+        self._stack.addWidget(self._idle)
+        self._stack.addWidget(self._none)
+        self._stack.setCurrentWidget(self._idle)
+        lay.addWidget(self._stack, 1)
 
     def focus(self) -> None:
         self.query.setFocus()
@@ -55,8 +68,10 @@ class SearchPage(QWidget):
         self.results.clear()
         if not q:
             self.count.setText("")
+            self._stack.setCurrentWidget(self._idle)
             return
         hits = self.svc.repo.search(q, limit=200, mark=(_OPEN, _CLOSE))
+        self._stack.setCurrentWidget(self.results if hits else self._none)
         self.count.setText(f"{len(hits)} result{'s' if len(hits) != 1 else ''}" + (" (showing the first 200)"
                                                                                   if len(hits) == 200 else ""))
         muted = muted_color()

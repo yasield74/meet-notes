@@ -7,6 +7,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -91,11 +92,25 @@ class RecordPage(QWidget):
         self.timer_label.setFont(f)
         self.status_label = theme.set_role(QLabel(""), "muted")
         self.status_label.setWordWrap(True)
-        rec_row = QHBoxLayout()
-        rec_row.addWidget(self.record_btn)
-        rec_row.addSpacing(16)
-        rec_row.addWidget(self.timer_label)
-        rec_row.addStretch(1)
+        self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.hero_title = theme.set_role(QLabel(), "title-large")
+
+        # hero: the one thing this page is for
+        self.hero = QFrame()
+        self.hero.setProperty("card", "hero")
+        hl = QHBoxLayout(self.hero)
+        hl.setContentsMargins(28, 24, 32, 24)
+        hl.setSpacing(24)
+        hl.addWidget(self.record_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        words = QVBoxLayout()
+        words.setSpacing(4)
+        words.addStretch(1)
+        words.addWidget(self.hero_title)
+        words.addWidget(self.status_label)
+        words.addStretch(1)
+        hl.addLayout(words, 1)
+        hl.addWidget(self.timer_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._style_hero(False)
 
         # ---- notes during the meeting
         notes_box, nl = card("Notes")
@@ -105,6 +120,8 @@ class RecordPage(QWidget):
         self.stamp_btn = QToolButton(text="Insert time (Ctrl+T)")
         self.stamp_btn.setIcon(icon("schedule", "primary"))
         self.stamp_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.stamp_btn.setToolTip("While recording: the time into the recording (you can jump to it later).\n"
+                                  "Otherwise: the time of day.")
         self.stamp_btn.clicked.connect(self._insert_timestamp)
         QShortcut(QKeySequence("Ctrl+T"), self.notes, self._insert_timestamp,
                   context=Qt.ShortcutContext.WidgetShortcut)
@@ -115,13 +132,12 @@ class RecordPage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
         lay.addWidget(headline("New recording"))
+        lay.addWidget(self.hero)
         top = QHBoxLayout()
         top.setSpacing(12)
         top.addWidget(meeting_box, 1)
         top.addWidget(dev_box, 1)
         lay.addLayout(top)
-        lay.addLayout(rec_row)
-        lay.addWidget(self.status_label)
         lay.addWidget(notes_box, 1)
 
         self._tick_timer = QTimer(self, interval=100)
@@ -131,6 +147,8 @@ class RecordPage(QWidget):
 
     def _style_record_button(self, recording: bool) -> None:
         """M3 extended FAB: red 'Start recording', or a tonal 'Stop recording' while recording."""
+        if hasattr(self, "hero"):
+            self._style_hero(recording)
         if recording:
             theme.set_variant(self.record_btn, "fab")
             self.record_btn.setIcon(icon("stop", "onPrimaryContainer", filled=True))
@@ -139,6 +157,20 @@ class RecordPage(QWidget):
             theme.set_variant(self.record_btn, "fab-danger")
             self.record_btn.setIcon(icon("fiber_manual_record", "onError", filled=True))
             self.record_btn.setText("Start recording")
+
+    def _style_hero(self, recording: bool) -> None:
+        self.hero.setProperty("card", "rec" if recording else "hero")
+        for w in (self.hero, *self.hero.findChildren(QLabel)):
+            w.style().unpolish(w)
+            w.style().polish(w)
+        if not recording:
+            self.timer_label.setText("")
+        elif not self.timer_label.text():
+            self.timer_label.setText("0:00:00")
+        self.hero_title.setText("Recording" if recording else "Ready when you are")
+        if not recording and not self.status_label.text():
+            self.status_label.setText("Audio stays on this computer. Check that the level bars below move, "
+                                      "then start.")
 
     # ------------------------------------------------------------------ visibility: meters only when shown
     def showEvent(self, e) -> None:
@@ -267,10 +299,17 @@ class RecordPage(QWidget):
 
     # ------------------------------------------------------------------ notes
     def _insert_timestamp(self) -> None:
-        t = self.rec.elapsed if self.rec else 0.0
+        # While recording: the position in the recording, so the note links to that moment.
+        # Otherwise there is no recording to point into, so use the time of day.
+        if self.rec is not None:
+            stamp = fmt_clock(self.rec.elapsed)
+        else:
+            from datetime import datetime
+
+            stamp = datetime.now().strftime("%I:%M %p").lstrip("0")
         cur = self.notes.textCursor()
         prefix = "" if cur.atBlockStart() else "\n"
-        cur.insertText(f"{prefix}[{fmt_clock(t)}] ")
+        cur.insertText(f"{prefix}[{stamp}] ")
         self.notes.setFocus()
 
     def _save_notes(self, folder=None) -> None:

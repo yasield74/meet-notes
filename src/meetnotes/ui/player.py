@@ -26,6 +26,7 @@ def meeting_tracks(folder: Path) -> list[Path]:
 
 class AudioPlayer(QWidget):
     position_changed = Signal(float)  # seconds
+    duration_changed = Signal(float)  # seconds
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -196,7 +197,11 @@ class AudioPlayer(QWidget):
             pl.setPlaybackRate(self._speed)
 
     # ------------------------------------------------------------------ signals
+    def duration(self) -> float:
+        return self._players[0][0].duration() / 1000 if self._players else 0.0
+
     def _duration(self, ms: int) -> None:
+        self.duration_changed.emit(ms / 1000)
         self.slider.setRange(0, ms)
         self._position(self._players[0][0].position() if self._players else 0)
 

@@ -325,6 +325,31 @@ QLabel[role="headline"] {{ font-size: 24px; color: {onSurface}; }}
 QLabel[role="title"] {{ font-size: 16px; font-weight: 600; color: {onSurface}; }}
 QLabel[role="label"] {{ font-size: 12px; font-weight: 600; color: {onSurfaceVariant}; }}
 QLabel[role="display"] {{ font-size: 45px; color: {onSurface}; }}
+QLabel[role="body"] {{ font-size: 15px; color: {onSurface}; }}
+QLabel[role="lead"] {{ font-size: 17px; color: {onPrimaryContainer}; }}
+QLabel[role="overline"] {{ font-size: 12px; font-weight: 700; color: {onPrimaryContainer}; letter-spacing: 0.6px; }}
+QLabel[role="title-large"] {{ font-size: 22px; color: {onSurface}; }}
+QLabel[role="body"] a, QLabel a {{ color: {primary}; }}
+
+/* chips (M3 assist/suggestion chips as labels) */
+QLabel[chip="neutral"] {{ background: {surfaceContainerHighest}; color: {onSurfaceVariant}; border-radius: 8px;
+                          padding: 3px 10px; font-size: 12px; font-weight: 600; }}
+QLabel[chip="error"] {{ background: {errorContainer}; color: {onErrorContainer}; border-radius: 8px;
+                        padding: 3px 10px; font-size: 12px; font-weight: 600; }}
+QLabel[chip="count"] {{ background: {primary}; color: {onPrimary}; border-radius: 10px;
+                        padding: 1px 8px; font-size: 12px; font-weight: 700; }}
+QLabel[chip="meta"] {{ background: transparent; color: {onSurfaceVariant}; border: 1px solid {outlineVariant};
+                       border-radius: 8px; padding: 3px 10px; font-size: 12px; font-weight: 600; }}
+QLabel[chip="private"] {{ background: {tertiaryContainer}; color: {onTertiaryContainer}; border-radius: 8px;
+                          padding: 3px 10px; font-size: 12px; font-weight: 600; }}
+QLabel[iconBadge="secondary"] {{ background: {secondaryContainer}; border-radius: 18px; }}
+QLabel[iconBadge="tertiary"] {{ background: {tertiaryContainer}; border-radius: 18px; }}
+QLabel[iconBadge="error"] {{ background: {errorContainer}; border-radius: 18px; }}
+QLabel[iconBadge="primary"] {{ background: {primaryContainer}; border-radius: 18px; }}
+QLabel[iconBadge="empty"] {{ background: {surfaceContainerHigh}; border-radius: 40px; }}
+QWidget#briefBody {{ background: transparent; }}
+QScrollArea {{ background: transparent; border: none; }}
+QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QLabel {{ background: transparent; }}
 
 /* ---------- buttons (common buttons: tonal by default, filled for the main action) ---------- */
@@ -375,6 +400,11 @@ QToolButton[variant="tonal"]:hover {{ background: {tonal_hover}; }}
 QToolButton[variant="filled-icon"] {{ background: {primary}; min-width: 40px; max-width: 40px;
                                       min-height: 40px; max-height: 40px; padding: 0; }}
 QToolButton[variant="filled-icon"]:hover {{ background: {primary_hover}; }}
+
+QToolButton[variant="chip-link"] {{ background: transparent; color: {primary}; border: 1px solid {outlineVariant};
+                                    border-radius: 8px; min-height: 24px; max-height: 26px; padding: 0 8px 0 4px;
+                                    font-size: 12px; font-weight: 600; }}
+QToolButton[variant="chip-link"]:hover {{ background: {text_hover}; }}
 
 /* filter chips */
 QToolButton[variant="chip"] {{ background: transparent; color: {onSurfaceVariant}; border: 1px solid {outline};
@@ -450,6 +480,7 @@ QTabBar::tab:selected {{ color: {primary}; border-bottom: 3px solid {primary}; }
 QListView, QTreeView, QTableView, QListWidget, QTreeWidget, QTableWidget {{ background: transparent;
     border: none; alternate-background-color: {surfaceContainerLow}; gridline-color: {outlineVariant}; }}
 QListView::item, QTreeView::item {{ padding: 6px 4px; border: none; }}
+QTreeView[comfortable="true"]::item {{ padding: 12px 6px; }}
 QListView::item:hover, QTreeView::item:hover, QTableView::item:hover {{ background: {item_hover}; }}
 QListView::item:selected, QTreeView::item:selected, QTableView::item:selected {{
     background: {secondaryContainer}; color: {onSecondaryContainer}; }}
@@ -487,6 +518,11 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none;
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
 /* ---------- containers ---------- */
+QFrame[card="hero"] {{ background: {primaryContainer}; border: none; border-radius: 28px; }}
+QFrame[card="hero"] QLabel {{ background: transparent; color: {onPrimaryContainer}; }}
+QFrame[card="rec"] {{ background: {errorContainer}; border: none; border-radius: 28px; }}
+QFrame[card="rec"] QLabel {{ background: transparent; color: {onErrorContainer}; }}
+QFrame[card="player"] {{ background: {surfaceContainerLow}; border: none; border-radius: 24px; }}
 QFrame[card="filled"] {{ background: {surfaceContainerHighest}; border: none; border-radius: 12px; }}
 QFrame[card="low"] {{ background: {surfaceContainerLow}; border: none; border-radius: 12px; }}
 QFrame[card="outlined"] {{ background: {surface}; border: 1px solid {outlineVariant}; border-radius: 12px; }}

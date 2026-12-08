@@ -9,7 +9,8 @@ from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from . import theme
 
-ROLE = Qt.ItemDataRole.UserRole + 7   # dict: title, supporting, dot (color), badge, italic, icon
+ROLE = Qt.ItemDataRole.UserRole + 7   # dict: title, supporting, dot (color), badge, italic, icon, header
+HEADER_HEIGHT = 40
 
 
 def set_row(item, column: int = 0, **data) -> None:
@@ -23,12 +24,24 @@ class TwoLineDelegate(QStyledItemDelegate):
         self.three_line = three_line
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        return QSize(option.rect.width(), self.height)
+        data = index.data(ROLE) or {}
+        return QSize(option.rect.width(), HEADER_HEIGHT if data.get("header") else self.height)
 
     def paint(self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         data = index.data(ROLE) or {}
         t = theme.current()
         r = QRectF(option.rect).adjusted(4, 2, -4, -2)
+        if data.get("header"):  # M3 list subheader
+            p.save()
+            f = QFont(option.font)
+            f.setPixelSize(13)
+            f.setWeight(QFont.Weight.DemiBold)
+            p.setFont(f)
+            p.setPen(QColor(t.primary))
+            p.drawText(r.adjusted(16, 8, -16, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       data["header"])
+            p.restore()
+            return
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         path = QPainterPath()
@@ -94,3 +107,36 @@ class TwoLineDelegate(QStyledItemDelegate):
             p.drawText(QRectF(x, top + fm.height() + 1, right - x, 18),
                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
         p.restore()
+
+
+def header_item(text: str):
+    """A non-selectable section header row for a QTreeWidget drawn by TwoLineDelegate."""
+    from PySide6.QtWidgets import QTreeWidgetItem
+
+    it = QTreeWidgetItem([text])
+    it.setFlags(Qt.ItemFlag.ItemIsEnabled)
+    set_row(it, header=text)
+    return it
+
+
+def date_group(iso: str | None, now=None) -> str:
+    """'Today', 'Yesterday', 'This week', or 'November 2026'."""
+    from datetime import datetime
+
+    if not iso:
+        return "Undated"
+    try:
+        d = datetime.fromisoformat(iso)
+    except ValueError:
+        return "Undated"
+    if d.tzinfo is not None:
+        d = d.astimezone().replace(tzinfo=None)
+    now = now or datetime.now()
+    days = (now.date() - d.date()).days
+    if days <= 0:
+        return "Today"
+    if days == 1:
+        return "Yesterday"
+    if days < 7:
+        return "This week"
+    return d.strftime("%B %Y")
