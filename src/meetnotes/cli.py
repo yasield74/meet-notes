@@ -100,7 +100,7 @@ def doctor() -> None:
 
 
 @app.command()
-def devices() -> None:
+def devices(all_: bool = typer.Option(False, "--all", help="macOS: list every running app, not just meeting apps")) -> None:
     """List microphones and system-audio (loopback) devices."""
     import sounddevice as sd
 
@@ -122,7 +122,7 @@ def devices() -> None:
     elif IS_MAC:
         from .audio.devices import list_devices
 
-        devs = list_devices()
+        devs = list_devices(saved_system=load_settings().loopback_device, all_apps=all_)
         console.print("[bold]System audio (loopback_device):[/]")
         console.print(f"  - {devs.default_system or 'All system audio'}  [dim](default)[/]")
         for name in devs.system:

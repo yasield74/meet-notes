@@ -64,7 +64,8 @@ started MeetNotes: Terminal (or iTerm, VS Code) when you use `uv run`.
 
 - **All system audio** (the default): everything the Mac plays, except MeetNotes' own playback.
 - **One app**, e.g. *Microsoft Teams* or *Google Chrome* for Teams on the web. Notification sounds and
-  music stay out of the recording. The app must be running when you press Record.
+  music stay out of the recording. The app must be running when you press Record. Only meeting apps and
+  browsers are listed; `uv run meetnotes devices --all` shows every app you can set from the command line.
 - A **BlackHole** virtual device, if you already route audio that way.
 
 From the command line: `uv run meetnotes devices`, then

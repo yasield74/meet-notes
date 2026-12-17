@@ -35,7 +35,9 @@ def rescan() -> None:
         pass
 
 
-def list_devices(refresh: bool = False) -> DeviceList:
+def list_devices(refresh: bool = False, saved_system: str | None = None, all_apps: bool = False) -> DeviceList:
+    """On macOS only meeting apps and browsers are listed, plus `saved_system` if that app is
+    running; `all_apps` lists every running app, including background helpers."""
     import sounddevice as sd
 
     if refresh:
@@ -66,7 +68,7 @@ def list_devices(refresh: bool = False) -> DeviceList:
     if IS_WINDOWS:
         system, default_system = _windows_loopbacks()
     elif IS_MAC:
-        system, default_system, problem = _mac_targets(sd)
+        system, default_system, problem = _mac_targets(sd, saved_system, all_apps)
     return DeviceList(mics, system, default_mic, default_system, problem)
 
 
@@ -76,9 +78,9 @@ def _is_virtual(name: str) -> bool:
     return is_virtual_device(name)
 
 
-def _mac_targets(sd) -> tuple[list[str], str | None, str | None]:
+def _mac_targets(sd, saved: str | None = None, all_apps: bool = False) -> tuple[list[str], str | None, str | None]:
     """'Listen to' on macOS: all system audio (default), one app's audio, or a virtual device."""
-    from .mac_capture import ALL_SYSTEM_AUDIO, helper_command, list_apps
+    from .mac_capture import ALL_SYSTEM_AUDIO, helper_command, is_meeting_app, list_apps
 
     virtual = [d["name"] for d in sd.query_devices() if d["max_input_channels"] > 0 and _is_virtual(d["name"])]
     virtual = list(dict.fromkeys(virtual))
@@ -87,7 +89,11 @@ def _mac_targets(sd) -> tuple[list[str], str | None, str | None]:
 
         return virtual, (virtual[0] if virtual else None), (None if virtual else MISSING_HINT)
     try:
-        apps = [a.label for a in list_apps()]
+        running = list_apps()
+        apps = [a.label for a in running if all_apps or is_meeting_app(a)]
+        if not find(apps + virtual, saved):  # another app was chosen earlier: keep it selectable
+            other = find([a.label for a in running], saved)
+            apps += [other] if other else []
         problem = None
     except Exception as e:  # e.g. permission not granted yet
         apps, problem = [], str(e)

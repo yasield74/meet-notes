@@ -31,7 +31,7 @@ CHANNELS = 2
 START_TIMEOUT = 15.0  # the first start can wait on the permission prompt
 VIRTUAL_DEVICE_HINTS = ("blackhole", "loopback audio", "soundflower")
 
-# Shown first in "Listen to": apps that host calls, then browsers (Teams/Meet on the web).
+# The apps offered in "Listen to" (when running): ones that host calls, then browsers (Teams/Meet on the web).
 MEETING_APPS = (
     "com.microsoft.teams2", "com.microsoft.teams", "us.zoom.xos", "com.cisco.webexmeetingsapp",
     "com.webex.meetingmanager", "com.tinyspeck.slackmacgap", "com.apple.FaceTime", "com.hnc.Discord",
@@ -121,6 +121,10 @@ def list_apps(command: list[str] | None = None) -> list[MacApp]:
     apps = [MacApp(a["bundle_id"], a["name"]) for a in data.get("apps", [])]
     rank = {b.lower(): i for i, b in enumerate(MEETING_APPS)}
     return sorted(apps, key=lambda a: (rank.get(a.bundle_id.lower(), len(rank)), a.name.lower()))
+
+
+def is_meeting_app(app: MacApp) -> bool:
+    return app.bundle_id.lower() in {b.lower() for b in MEETING_APPS}
 
 
 def parse_target(device: str | None) -> str | None:

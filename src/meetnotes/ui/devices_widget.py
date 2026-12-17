@@ -81,7 +81,7 @@ class DeviceSelector(QWidget):
         was = self._monitoring
         self.stop_monitoring()
         try:
-            devs = list_devices(refresh=refresh)
+            devs = list_devices(refresh=refresh, saved_system=self.settings.loopback_device)
         except Exception as e:  # audio stack unavailable
             self._warn(f"Could not list audio devices: {e}")
             return

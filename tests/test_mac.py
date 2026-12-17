@@ -34,6 +34,19 @@ def test_list_apps_puts_meeting_apps_first():
     assert mc.parse_target(apps[0].label) == "com.microsoft.teams2"
 
 
+def test_only_meeting_apps_are_offered(monkeypatch):
+    from meetnotes.audio import devices
+
+    monkeypatch.setattr(mc, "helper_command", lambda: FAKE)
+    sd = types.SimpleNamespace(query_devices=lambda: [{"name": "BlackHole 2ch", "max_input_channels": 2}])
+    teams, chrome = "Microsoft Teams (com.microsoft.teams2)", "Google Chrome (com.google.Chrome)"
+    notes = "Notes (com.apple.Notes)"
+    assert devices._mac_targets(sd)[0] == [teams, chrome, "BlackHole 2ch"]
+    assert devices._mac_targets(sd, saved=notes)[0] == [teams, chrome, notes, "BlackHole 2ch"]
+    assert devices._mac_targets(sd, saved="BlackHole")[0] == [teams, chrome, "BlackHole 2ch"]
+    assert notes in devices._mac_targets(sd, all_apps=True)[0]
+
+
 def test_permission_errors(monkeypatch):
     monkeypatch.setenv("FAKE_AUDIOTAP_MODE", "denied")
     assert mc.screen_recording_allowed(FAKE) is False
