@@ -1,9 +1,17 @@
 import threading
 import time
+from datetime import datetime
 
 from conftest import make_meeting
 
 from meetnotes.pipeline.process import JobCancelled
+
+
+def test_created_at_is_local_time(repo, queue_factory):
+    make_meeting(repo.meetings_dir, "m1")
+    repo.ingest_new()
+    job = queue_factory(lambda *a: None).submit("m1")
+    assert abs((datetime.now() - datetime.fromisoformat(job.created_at)).total_seconds()) < 5
 
 
 def test_jobs_run_in_order_and_report_progress(repo, queue_factory):

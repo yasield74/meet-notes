@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ..audio.devices import level_to_meter
@@ -42,6 +42,11 @@ def fmt_clock(sec: float) -> str:
     sec = max(0, int(sec))
     h, rem = divmod(sec, 3600)
     return f"{h}:{rem // 60:02d}:{rem % 60:02d}" if h else f"{rem // 60}:{rem % 60:02d}"
+
+
+def key_text(keys: str) -> str:
+    """A shortcut as this OS writes it: 'Ctrl+T' is ⌘T on macOS."""
+    return QKeySequence(keys).toString(QKeySequence.SequenceFormat.NativeText)
 
 
 def fmt_date(iso: str | None, with_year: bool = False) -> str:

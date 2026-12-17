@@ -27,7 +27,7 @@ from ..pipeline.queue import Job
 from ..services import Services
 from . import theme
 from .ask_page import AskPage
-from .common import app_icon
+from .common import app_icon, key_text
 from .hotkey import GlobalHotkey
 from .meeting_prompt import RecordPrompt, StopPrompt
 from .meetings_page import MeetingsPage
@@ -410,7 +410,8 @@ class MainWindow(QMainWindow):
             self._call_app = next(iter(self.watcher.active))  # started by hand while a call is running
         if self.svc.settings.consent_reminder:
             QApplication.clipboard().setText(self.svc.settings.consent_message)
-            self._tray_message("Recording", "Consent message copied: paste it into the meeting chat (Ctrl+V).")
+            self._tray_message("Recording", "Consent message copied: paste it into the meeting chat "
+                                            f"({key_text('Ctrl+V')}).")
             self.statusBar().showMessage("Consent message copied: paste it into the meeting chat.", 10000)
 
     def _purge_audio(self) -> None:

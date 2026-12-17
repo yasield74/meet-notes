@@ -25,7 +25,7 @@ from ..config import IS_MAC
 from ..pipeline.process import write_meta
 from ..services import Services
 from . import theme
-from .common import card, fmt_clock, headline
+from .common import card, fmt_clock, headline, key_text
 from .devices_widget import DeviceSelector
 from .icons import icon
 SILENT_WARNING_AFTER = 30.0  # seconds without any mic signal before warning
@@ -115,9 +115,9 @@ class RecordPage(QWidget):
         # ---- notes during the meeting
         notes_box, nl = card("Notes")
         self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText("Type notes while you record. Ctrl+T inserts the current time, so you "
-                                      "can jump to that moment later.")
-        self.stamp_btn = QToolButton(text="Insert time (Ctrl+T)")
+        self.notes.setPlaceholderText(f"Type notes while you record. {key_text('Ctrl+T')} inserts the current time, so "
+                                      "you can jump to that moment later.")
+        self.stamp_btn = QToolButton(text=f"Insert time ({key_text('Ctrl+T')})")
         self.stamp_btn.setIcon(icon("schedule", "primary"))
         self.stamp_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.stamp_btn.setToolTip("While recording: the time into the recording (you can jump to it later).\n"

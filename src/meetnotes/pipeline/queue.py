@@ -20,7 +20,7 @@ import threading
 import time
 import traceback
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from ..config import Settings
@@ -50,7 +50,7 @@ class Job:
     @classmethod
     def from_row(cls, r) -> "Job":
         return cls(r["id"], r["meeting_id"], r["kind"], r["status"], json.loads(r["options"] or "{}"),
-                   r["progress"], r["message"], r["error"], r["created_at"], r["started_at"], r["finished_at"])
+                   r["progress"], r["message"], r["error"], _utc_to_local(r["created_at"]), r["started_at"], r["finished_at"])
 
 
 Listener = Callable[[Job], None]
@@ -60,6 +60,12 @@ Runner = Callable[[Job, Callable[[str], None], Callable[[float], None], Callable
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _utc_to_local(stamp: str) -> str:
+    """created_at is filled in by SQLite's datetime('now'), which is UTC; our other times are local."""
+    utc = datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc)
+    return utc.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
 
 
 class JobQueue:
