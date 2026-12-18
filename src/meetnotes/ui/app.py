@@ -40,9 +40,14 @@ def main() -> int:
     from .common import app_icon
     from .main_window import MainWindow
 
+    from .setup_dialog import run_startup_checks
+
     svc = open_services()
     theme.apply(app, svc.settings.theme_mode, svc.settings.theme_color)
     app.setWindowIcon(app_icon())
+    # Ollama is required (install it, or don't start); the speaker model is optional.
+    if "--skip-setup" not in sys.argv and not run_startup_checks(svc.settings):
+        return 1
     win = MainWindow(svc)
 
     server = QLocalServer(app)

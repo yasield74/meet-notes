@@ -82,6 +82,9 @@ On a Mac, the global hotkey `Ctrl+Alt+R` means **⌘⌥R** (Qt's Ctrl is the Com
 
 The model downloads on first use. After that, everything runs offline.
 
+The token is optional. Without it, MeetNotes still transcribes and summarizes, and labels people as
+**You** and **Others**. The Whisper transcription models need no token.
+
 ### Choosing audio devices (Windows)
 
 ```powershell
@@ -100,6 +103,16 @@ Record page or in Settings → Audio.
 ```powershell
 uv run meetnotes app            # or run .venv\Scripts\meetnotes-app.exe
 ```
+
+On start, the app checks for what it needs:
+
+- **Ollama** is required. If it is not installed, the app offers to download and install it, or to open
+  the download page. If you decline, the app does not start. If Ollama is installed but not running, the
+  app starts it. If the summary model is missing, the app offers to download it.
+- **Speaker identification** is optional. If it is turned on but no Hugging Face token is set, the app
+  asks for one once. Choose **Continue without** to turn it off; you can turn it back on in Settings.
+
+Start with `--skip-setup` to skip these checks.
 
 - **Record:** pick the meeting title, then check the devices. **Listen to** is the output Teams plays through,
   and **Microphone** is your mic; each has a live level meter, so play something or talk to see which one is
