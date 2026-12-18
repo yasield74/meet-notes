@@ -39,6 +39,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/meetnotes"]
+# the macOS audio helper is built locally (git-ignored) but must ship in the app
+artifacts = ["src/meetnotes/bin/*"]
 
 # CUDA 12.8 builds of PyTorch are required for RTX 50-series (Blackwell) GPUs.
 [[tool.uv.index]]

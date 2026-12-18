@@ -231,3 +231,45 @@ edit it, then run `meetnotes set prompt_template <name>`.
 ```powershell
 uv run pytest
 ```
+
+## Building the installers
+
+The installers contain a private copy of Python 3.12 with the exact packages in `uv.lock`, plus a small
+launcher. They are not frozen bundles, so the installed app behaves like the development setup.
+Ollama and the AI models are not included: the app installs or downloads them on first start.
+
+### Windows
+
+Needs uv and Inno Setup (`winget install JRSoftware.InnoSetup`).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
+```
+
+This writes `dist\MeetNotes-Setup-<version>.exe` (about 3 GB, mostly the CUDA build of PyTorch). It takes
+10 to 30 minutes. Add `-SkipInstaller` to build only `build\windows\MeetNotes\`, which you can run directly.
+
+The installer installs for the current user, under `%LOCALAPPDATA%\Programs\MeetNotes`, without
+administrator rights. It adds Start menu and desktop shortcuts, and can start MeetNotes when you sign in.
+You can change that later in Settings. Uninstalling keeps your meetings and settings.
+
+### macOS
+
+Needs the Xcode Command Line Tools (`xcode-select --install`) and uv (`brew install uv`).
+
+```sh
+sh scripts/build_mac.sh
+```
+
+This writes `dist/MeetNotes.app` and `dist/MeetNotes-<version>.dmg`. The app is signed ad hoc, which is
+free and fine for your own Macs. Two things follow from that:
+
+- After you install a new build, macOS asks again for the Microphone and Screen Recording permissions.
+- An app copied from another Mac (AirDrop, download) is blocked as "damaged". Clear the flag with
+  `xattr -dr com.apple.quarantine /Applications/MeetNotes.app`. An app built on the same Mac isn't affected.
+
+Sharing the app with other people would need an Apple Developer ID and notarization.
+
+### Logs
+
+The installed app writes its output to `logs/meetnotes.log` in the data folder.

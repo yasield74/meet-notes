@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import os
 import sys
 
 APP_ID = "MeetNotes.Desktop"
@@ -12,7 +13,30 @@ def _server_name() -> str:
     return f"meetnotes-{getpass.getuser()}"
 
 
+def _log_to_file() -> None:
+    """The installed app has no console (pythonw.exe, app bundle): send output to a log file.
+    Without this, libraries that print progress to stderr fail, because sys.stderr is None."""
+    if sys.stderr is not None and "MEETNOTES_LAUNCHER" not in os.environ:
+        return
+    import faulthandler
+
+    from ..config import default_data_dir
+
+    logs = default_data_dir() / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    log = logs / "meetnotes.log"
+    if log.exists() and log.stat().st_size > 5_000_000:
+        log.replace(log.with_suffix(".log.1"))
+    f = open(log, "a", encoding="utf-8", buffering=1, errors="replace")
+    sys.stdout = sys.stderr = f
+    faulthandler.enable(f)
+    import datetime
+
+    print(f"\n==== MeetNotes started {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ====")
+
+
 def main() -> int:
+    _log_to_file()
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
 

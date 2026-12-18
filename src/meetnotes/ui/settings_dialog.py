@@ -75,6 +75,12 @@ class SettingsDialog(QDialog):
         self.close_to_tray = QCheckBox("Keep running in the tray when the window is closed")
         self.close_to_tray.setChecked(s.close_to_tray)
         f.addRow("", self.close_to_tray)
+        from .. import autostart
+
+        self.autostart = QCheckBox("Start MeetNotes when I sign in (in the tray, so meetings are detected)")
+        self.autostart.setChecked(autostart.is_enabled())
+        self.autostart.setVisible(autostart.supported())
+        f.addRow("", self.autostart)
         self.hotkey = QKeySequenceEdit(QKeySequence(s.hotkey))
         self.hotkey.setMaximumSequenceLength(1)
         clear = QToolButton(text="Clear")
@@ -319,6 +325,13 @@ class SettingsDialog(QDialog):
         s.my_name = self.my_name.text().strip() or "You"
         s.process_after_recording = self.process_after.isChecked()
         s.close_to_tray = self.close_to_tray.isChecked()
+        from .. import autostart
+
+        if autostart.supported() and self.autostart.isChecked() != autostart.is_enabled():
+            try:
+                autostart.set_enabled(self.autostart.isChecked())
+            except OSError as e:
+                QMessageBox.warning(self, "MeetNotes", f"Couldn't change “Start when I sign in”: {e}")
         s.hotkey = self.hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
         s.whisper_model = self.whisper_model.currentText().strip() or s.whisper_model
         s.whisper_device = self.whisper_device.currentText()
